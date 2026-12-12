@@ -2113,12 +2113,15 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
   }, [joinInfo, roomId, moderatorKey, applyRoom]);
 
   // Before the first slide, Sala welcomes learners and explicitly identifies
-  // himself as an AI host. Joining is a user gesture, so audio is already unlocked.
+  // himself as an AI host. Playback waits for a tap (autoplay policy).
   useEffect(() => {
     if (!room) return;
     if (room.status === "ended") return;
     const welcome = room.welcome_message?.trim();
-    if (!welcome || room.presenting || !aiAudioOn || !aiAudioUnlocked || canModerate) return;
+    // A person teaching a group class presents the slides. A solo AI class
+    // still narrates when the signed-in learner is also the room admin.
+    const humanPresents = canModerate && !isSoloLiveRoom(roomId, roomRef.current);
+    if (!welcome || room.presenting || !aiAudioOn || !aiAudioUnlocked || humanPresents) return;
     if (welcomeSpokenRef.current === room.room_id) return;
     welcomeSpokenRef.current = room.room_id;
     void buildNarrationSpeakOptions(narrationLocale).then((base) => {
@@ -2126,7 +2129,21 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       cancelSpeech();
       speakNaturally(welcome, base);
     });
-  }, [room, aiAudioOn, aiAudioUnlocked, narrationLocale, canModerate]);
+  }, [room, aiAudioOn, aiAudioUnlocked, narrationLocale, canModerate, roomId]);
+
+  // The first tap in the room is the browser's permission to play narration.
+  // Joining from an effect is not that tap, so Sala stays silent until one happens.
+  useEffect(() => {
+    if (aiAudioUnlocked) return;
+    const unlock = () => {
+      unlockWebAudio();
+      welcomeSpokenRef.current = "";
+      spokenSlideRef.current = null;
+      setAiAudioUnlocked(true);
+    };
+    window.addEventListener("pointerdown", unlock);
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [aiAudioUnlocked]);
 
   // AI teacher voice: Sala narrates each new slide out loud while presenting
   // (neural TTS via the speech service, on-device fallback). Keyed on the slide
@@ -2138,9 +2155,10 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
   const slideNarration = room?.slide?.narration;
   const slideBody = room?.slide?.body;
   useEffect(() => {
-    // Self-hosted class: the teacher presents the slides themselves — Sala
-    // must NOT read them aloud. Cancel any in-progress speech and stay silent.
-    if (!aiAudioOn || !aiAudioUnlocked || !classLive || slideIdx == null || paused || canModerate) {
+    // A person teaching a group class presents the slides. A solo AI class
+    // still narrates when the signed-in learner is also the room admin.
+    const humanPresents = canModerate && !isSoloLiveRoom(roomId, roomRef.current);
+    if (!aiAudioOn || !aiAudioUnlocked || !classLive || slideIdx == null || paused || humanPresents) {
       cancelSpeech();
       if (!classLive) spokenSlideRef.current = null;
       return;

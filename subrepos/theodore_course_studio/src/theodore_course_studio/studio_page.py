@@ -423,6 +423,10 @@ STUDIO_CSS = """
     body.demo-clean .avatar-label,
     body.demo-clean .avatar-drag-handle,
     body.demo-clean .avatar-resize-handle { display:none !important; }
+    #hear-lesson { position:absolute; z-index:40; left:12px; bottom:12px; border:0; border-radius:999px;
+      padding:8px 14px; background:#1f6b4a; color:#fff; font:700 13px/1.2 system-ui,sans-serif; cursor:pointer;
+      box-shadow:0 6px 16px rgba(0,0,0,.25); }
+    #hear-lesson[hidden] { display:none; }
     body.demo-clean .theodore-avatar-wrap { cursor:pointer; }
     body.demo-clean #theodore-avatar { background:url(/api/studio/voice-overlay/sala-gold.png) center/contain no-repeat; filter:drop-shadow(0 8px 16px rgba(201,167,122,.35)); }
     body.demo-clean #theodore-avatar > * { display:none !important; }
@@ -2170,6 +2174,7 @@ STUDIO_JS = """
 
     let studentCamStream = null;
     let studentCamTimer = 0;
+    let cameraPostFails = 0;
     let studentAwayTimer = 0;
     let studentCamBusy = false;
     let cameraSawFrame = false;
@@ -3046,8 +3051,13 @@ STUDIO_JS = """
         });
         applyLearningHold(data);
         applyAttentionShift(data);
+        cameraPostFails = 0;
       } catch (_) {
-        if (studentStillAway()) pauseLessonForAbsence(PRESENCE_PAUSE);
+        cameraPostFails += 1;
+        if (cameraPostFails >= 3 && studentCamTimer) {
+          window.clearInterval(studentCamTimer);
+          studentCamTimer = 0;
+        }
       } finally {
         studentCamBusy = false;
       }
@@ -3547,10 +3557,11 @@ STUDIO_JS = """
     let operatorChecked = adminFlag;
     async function operatorSkipsLearnerChecks() {
       if (operatorChecked) return operatorIsAdmin;
-      const token = loginToken();
-      if (!token) return false;
       try {
-        const res = await fetch('/identity/auth/me', { headers: { authorization: 'Bearer ' + token } });
+        const headers = {};
+        const token = loginToken();
+        if (token) headers.authorization = 'Bearer ' + token;
+        const res = await fetch('/identity/auth/me', { headers: headers, credentials: 'same-origin' });
         const data = await res.json().catch(() => ({}));
         operatorIsAdmin = !!(res.ok && data && data.is_admin);
         operatorChecked = res.ok || res.status === 401 || res.status === 403;
@@ -5421,6 +5432,13 @@ STUDIO_JS = """
     function onNarrationEnded(gen) {
       if (gen !== speechGen) return;
       theodoreAvatar?.stopSpeaking();
+      if (companySlideSpoken) {
+        companySlideSpoken = false;
+        window.TheodoreLiveAudio?.resumeRecognition();
+        showAbsorb(true);
+        scheduleAutoAdvance(ABSORB_MS);
+        return;
+      }
       if (window.__THEODORE_LIVE_AUDIO_ACTIVE__) {
         if (liveCourseHold) {
           liveCourseHold = false;
@@ -6639,6 +6657,7 @@ STUDIO_JS = """
     }
 
     function stopSpeech() {
+      companySlideSpoken = false;
       speechGen += 1;
       playToken += 1;
       speechHold = false;
@@ -6658,6 +6677,14 @@ STUDIO_JS = """
     }
 
     let liveVoiceStart = null;
+    let companySlideSpoken = false;
+    // A company voice picked on purpose (Channarith, Wei Miao, Wei). The live agent must not read the slide in its own voice.
+    function companyVoiceChosen() {
+      try {
+        const choice = window.SalaVoiceChoice && window.SalaVoiceChoice.chosen && window.SalaVoiceChoice.chosen();
+        return !!(choice && choice.custom && !choice.isDefault);
+      } catch (_) { return false; }
+    }
     function lessonNarration(kind) {
       return !kind || kind === 'course-resume' || kind === 'backup';
     }
@@ -6668,7 +6695,7 @@ STUDIO_JS = """
       if (learningCheckOpen && kind !== 'learn-check' && kind !== 'guard' && kind !== 'checkpoint') return;
       if (kind !== 'adapt' && kind !== 'adapt-resume' && kind !== 'guard') attentionResume = '';
       if (lecturePaused && !holdLesson) return;
-      if (window.__THEODORE_LIVE_AUDIO_ACTIVE__ && !window.__THEODORE_LIVE_AUDIO_HOLD__) {
+      if (!companyVoiceChosen() && window.__THEODORE_LIVE_AUDIO_ACTIVE__ && !window.__THEODORE_LIVE_AUDIO_HOLD__) {
         if (kind !== 'talk') {
           if (lessonNarration(kind)) syncVoiceToSlide(lastTeachPayload);
           return;
@@ -6699,7 +6726,7 @@ STUDIO_JS = """
         }
         return;
       }
-      if (!holdLesson && lessonNarration(kind) && kind !== 'backup' && window.TheodoreLiveAudio?.start) {
+      if (!companyVoiceChosen() && !holdLesson && lessonNarration(kind) && kind !== 'backup' && window.TheodoreLiveAudio?.start) {
         lastSpeakRequestAt = Date.now();
         if (!liveVoiceStart) {
           liveVoiceStart = (async () => {
@@ -6723,6 +6750,10 @@ STUDIO_JS = """
           if (!ok && startGen === speechGen) speakText(text, ttsMeta, holdLesson, 'backup');
         });
         return;
+      }
+      if (companyVoiceChosen() && !holdLesson) {
+        companySlideSpoken = true;
+        if (window.__THEODORE_LIVE_AUDIO_ACTIVE__) window.TheodoreLiveAudio?.pauseRecognition();
       }
       let settled = false;
       finishUtterance = (genCheck, tokenCheck) => {
@@ -6851,7 +6882,7 @@ STUDIO_JS = """
             syncVisualTimeline((Number(visualTimeline.duration_s) || 1) * charIndex / spoken.length);
           }
         };
-        u.onstart = () => { lastPlaybackAt = Date.now(); };
+        u.onstart = () => { lastPlaybackAt = Date.now(); noteLessonAudioStarted(); };
         u.onend = () => {
           document.body.classList.remove('is-speaking');
           finishUtterance(gen, token);
@@ -6907,6 +6938,7 @@ STUDIO_JS = """
           clearStallTimer();
           armForClip();
           document.body.classList.add('is-speaking');
+          noteLessonAudioStarted();
         };
         audio.ontimeupdate = () => {
           clearStallTimer();
@@ -7567,24 +7599,50 @@ STUDIO_JS = """
         return;
       }
       if (payload.dynamic) {
-        if (window.__THEODORE_LIVE_AUDIO_ACTIVE__ && !window.__THEODORE_LIVE_AUDIO_HOLD__) {
+        if (!companyVoiceChosen() && window.__THEODORE_LIVE_AUDIO_ACTIVE__ && !window.__THEODORE_LIVE_AUDIO_HOLD__) {
           theodoreAvatar?.speak(turn.narration || turn.display_body || turn.title || '');
           syncVoiceToSlide(payload);
+          return;
         }
-        return;
+        if (!companyVoiceChosen()) return;
       }
-      if (window.__THEODORE_LIVE_AUDIO_ACTIVE__ && !window.__THEODORE_LIVE_AUDIO_HOLD__) {
+      if (!companyVoiceChosen() && window.__THEODORE_LIVE_AUDIO_ACTIVE__ && !window.__THEODORE_LIVE_AUDIO_HOLD__) {
         theodoreAvatar?.speak(turn.narration || turn.display_body || turn.title || '');
         syncVoiceToSlide(payload);
         return;
       }
       speakText(turn.narration || turn.display_body || '', payload.tts);
+      const hear = $('hear-lesson');
+      if (hear) hear.hidden = lessonAudioHeard || document.body.classList.contains('is-speaking');
     }
 
     function readCurrentAloud() {
       if (!lastTeachPayload) return toast('Start a lesson first');
       const turn = lastTeachPayload.turn || lastTeachPayload;
       speakText(turn.narration || turn.display_body || '', lastTeachPayload.tts);
+    }
+
+    // The full-course player starts inside an iframe, so the browser blocks the
+    // first play() until the learner taps the lesson itself.
+    let lessonAudioPrimed = false;
+    let lessonAudioHeard = false;
+    function noteLessonAudioStarted() {
+      lessonAudioPrimed = true;
+      lessonAudioHeard = true;
+      const hear = $('hear-lesson');
+      if (hear) hear.hidden = true;
+    }
+    function primeLessonAudio(force) {
+      try {
+        const ping = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+        ping.volume = 0.01;
+        const pending = ping.play();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      } catch (_) { /* a later tap still counts */ }
+      if (!lastTeachPayload) return;
+      if (lessonAudioPrimed && !force) return;
+      lessonAudioPrimed = true;
+      if (!document.body.classList.contains('is-speaking')) readCurrentAloud();
     }
 
     function watchCurrentVideo() {
@@ -7703,6 +7761,17 @@ STUDIO_JS = """
       applyAudioLook(savedLook);
     }
     on('drive-look', 'change', (event) => applyAudioLook(event.target.value));
+    document.addEventListener('pointerdown', (event) => {
+      const needSpeak = !lessonAudioPrimed && lastTeachPayload && !document.body.classList.contains('is-speaking');
+      if (needSpeak) {
+        event.stopPropagation();
+        document.addEventListener('click', (clickEvent) => {
+          clickEvent.stopPropagation();
+          clickEvent.preventDefault();
+        }, { capture: true, once: true });
+      }
+      primeLessonAudio();
+    }, true);
     document.addEventListener('pointerdown', () => {
       const audio = document.body.classList.contains('audio-only');
       if (!audio && !presenterActive() && !document.fullscreenElement) return;
@@ -7742,6 +7811,10 @@ STUDIO_JS = """
       clearTimeout(proceedClickTimer);
       proceedClickTimer = null;
       togglePresenterMode();
+    });
+    on('hear-lesson', 'click', (event) => {
+      event.stopPropagation();
+      primeLessonAudio(true);
     });
     on('btn-start-voice', 'click', (event) => {
       event.stopPropagation();
@@ -7900,6 +7973,7 @@ def render_studio_page() -> str:
     <div class="panel">
       <div id="teach-stage-home">
       <div class="teach-stage captions-off" id="teach-stage" tabindex="0" aria-keyshortcuts="Enter Space" aria-label="Start or continue the lesson. Press Enter or Space.">
+        <button id="hear-lesson" type="button" hidden>Hear this lesson</button>
         <div id="drive-bar" class="drive-bar">
           <label><span data-i18n="course">Course</span>
             <select id="drive-course" aria-label="Course"></select>

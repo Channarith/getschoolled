@@ -180,6 +180,10 @@ def test_narration_uses_the_voice_picked_in_the_account_menu() -> None:
     assert "/api/studio/voice-overlay/voice_choice.js" in html
     # A company voice plays its pre-rendered clip; an edge voice is rendered in that voice; the baked course clip is skipped for both.
     assert "SalaVoiceChoice.cloneClipUrl(choiceLang, spoken)" in html
+    # A picked company voice reads the slide itself. The live agent must not talk over it.
+    assert "function companyVoiceChosen()" in html
+    assert "!companyVoiceChosen() && window.__THEODORE_LIVE_AUDIO_ACTIVE__" in html
+    assert 'id="hear-lesson"' in html and "function primeLessonAudio(" in html
     assert "SalaVoiceChoice.edgeVoiceFor" in html and "voice: voice" in html
     js = (_PKG_ROOT / "voice_static" / "voice_choice.js").read_text(encoding="utf-8")
     assert "aoep_demo_voice" in js and "aoep_drive_voice" in js and "\\u241f" in js

@@ -24,6 +24,27 @@ from .version import API_VERSION, build_info, get_version
 from .safe_compare import equals as _equals
 
 
+def _session_cookie_token(headers) -> str:
+    """Return the aoep_session cookie value, or "" when the request has none."""
+    from urllib.parse import unquote
+
+    for key, value in headers:
+        if key != b"cookie":
+            continue
+        try:
+            text = value.decode("latin1")
+        except Exception:
+            continue
+        for part in text.split(";"):
+            name, _, raw = part.strip().partition("=")
+            if name != "aoep_session" or not raw:
+                continue
+            token = unquote(raw.strip().strip('"'))
+            if token:
+                return token
+    return ""
+
+
 def create_service(
     name: str,
     *,
@@ -161,22 +182,17 @@ def create_service(
             self.app = app
 
         async def __call__(self, scope, receive, send):
-            if scope.get("type") == "http":
+            # The HttpOnly session cookie is the browser login. WebSocket
+            # clients cannot set Authorization, and a stale Bearer left in
+            # page memory must not hide a still-valid cookie.
+            if scope.get("type") in ("http", "websocket"):
                 headers = list(scope.get("headers") or [])
-                has_auth = any(key == b"authorization" for key, _ in headers)
-                token = ""
-                if not has_auth:
-                    for key, value in headers:
-                        if key != b"cookie":
-                            continue
-                        for part in value.decode("latin1").split(";"):
-                            name, _, raw = part.strip().partition("=")
-                            if name == "aoep_session" and raw:
-                                token = raw
-                    if token:
-                        headers.append((b"authorization", f"Bearer {token}".encode()))
-                        scope = dict(scope)
-                        scope["headers"] = headers
+                token = _session_cookie_token(headers)
+                if token:
+                    headers = [(key, value) for key, value in headers if key != b"authorization"]
+                    headers.append((b"authorization", f"Bearer {token}".encode("latin1")))
+                    scope = dict(scope)
+                    scope["headers"] = headers
             await self.app(scope, receive, send)
 
     app.add_middleware(_SessionCookieAuth)

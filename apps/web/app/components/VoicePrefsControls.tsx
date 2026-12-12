@@ -92,6 +92,13 @@ export default function VoicePrefsControls() {
     if (picked.startsWith(CUSTOM_PREFIX)) {
       const id = picked.slice(CUSTOM_PREFIX.length);
       setSelectedVoice(id);   // same stored choice as the demo narrator selector
+      const clone = clones.find((v) => v.id === id);
+      const gender: VoiceGenderPref | undefined = clone?.gender === "male" || clone?.gender === "female" ? clone.gender : undefined;
+      setExplicitEdgeVoice(false);
+      setExplicit(false);
+      setVoiceId("");
+      setServerVoice("");
+      applyVoicePrefsToTts(setVoicePrefs(gender ? { voiceId: "", voiceGender: gender } : { voiceId: "" }));
       followLanguage({ type: "clone", id });
       return;
     }

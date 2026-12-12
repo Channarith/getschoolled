@@ -296,7 +296,15 @@ function installCredentialFetch(): void {
       || url.includes("127.0.0.1")
       || url.includes("salareen.com");
     if (!api) return orig(input, init);
-    return orig(input, { ...(init || {}), credentials: "include" });
+    const authed = { ...(init || {}), credentials: "include" as RequestCredentials };
+    return orig(input, authed).then((res) => {
+      if (res.status !== 401) return res;
+      const headers = new Headers(authed.headers);
+      if (!headers.has("authorization")) return res;
+      // A stale in-memory bearer must not hide the HttpOnly session cookie.
+      headers.delete("authorization");
+      return orig(input, { ...authed, headers });
+    });
   };
 }
 installCredentialFetch();

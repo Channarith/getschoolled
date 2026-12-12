@@ -81,7 +81,8 @@ DEFAULT_MODEL_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
     "speaker-recongition-models/" + DEFAULT_MODEL_NAME
 )
-DEFAULT_MODEL_SHA256 = "5ef208a9da1453335308a6b6f4e6dfbd7e183a38b604de0a57664f45d257fe94"
+# Release asset replaced 2026-12-07; checksum.txt on speaker-recongition-models.
+DEFAULT_MODEL_SHA256 = "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8"
 
 
 def _sha256(path: str) -> str:
@@ -109,9 +110,12 @@ def resolve_model_path(model_path: str | None = None) -> str:
         _download(DEFAULT_MODEL_URL, path)
     except Exception as exc:  # noqa: BLE001 - surface a typed, retryable error
         raise VoiceIdentityUnavailable(f"could not download the voice model: {exc}") from exc
-    if _sha256(path) != DEFAULT_MODEL_SHA256:
+    got = _sha256(path)
+    if got != DEFAULT_MODEL_SHA256:
         os.unlink(path)
-        raise VoiceIdentityUnavailable("downloaded voice model failed its checksum")
+        raise VoiceIdentityUnavailable(
+            f"downloaded voice model failed its checksum (got {got})"
+        )
     return path
 
 
