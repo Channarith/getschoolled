@@ -107,7 +107,7 @@ export function CourseStudioFrame({
         ref={frameRef}
         title={title}
         src={localized}
-        allow="fullscreen; microphone; camera"
+        allow="autoplay; fullscreen; microphone; camera"
         style={{
           width: "100%",
           height: "100%",

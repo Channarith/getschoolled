@@ -511,7 +511,8 @@ export function speakNaturally(text: string, opts: SpeakOptions): void {
   void resolveSelectedVoice().then((voice) => {
     if (finished || _epoch !== myEpoch) return;
     if (voice === DEFAULT_VOICE_ID) { void defaultVoice(); return; }
-    const fallback = () => { void selectedCloneGender().then((g) => { if (g && !opts.voiceGender) opts.voiceGender = g; void defaultVoice(); }, () => { void defaultVoice(); }); };
+    // A missing clip still speaks as that person: the stored edge gender (often female, the Salane default) must not win.
+    const fallback = () => { void selectedCloneGender().then((g) => { if (g) opts.voiceGender = g; void defaultVoice(); }, () => { void defaultVoice(); }); };
     cloneClipUrl(opts.locale, text, voice).then((url) => {
       if (finished || _epoch !== myEpoch) return;
       if (!url) { fallback(); return; }

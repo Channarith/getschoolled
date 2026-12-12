@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import Header
 from fastapi.testclient import TestClient
 
 from aoep_shared.service import create_service
@@ -85,3 +86,21 @@ def test_etag_revalidates_to_304(monkeypatch):
     etag = r1.headers["etag"]
     r2 = client.get("/version", headers={"If-None-Match": etag})
     assert r2.status_code == 304
+
+
+def test_session_cookie_overrides_a_stale_authorization_header(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_DISABLED", "1")
+    monkeypatch.setenv("HTTP_CACHE_DISABLED", "1")
+    app = create_service("cookie-http")
+    seen = {}
+
+    @app.get("/who")
+    def who(authorization: str = Header(default="")) -> dict:
+        seen["auth"] = authorization
+        return {"ok": True}
+
+    client = TestClient(app)
+    client.cookies.set("aoep_session", "session-token")
+    res = client.get("/who", headers={"Authorization": "Bearer stale-token"})
+    assert res.status_code == 200
+    assert seen["auth"] == "Bearer session-token"
