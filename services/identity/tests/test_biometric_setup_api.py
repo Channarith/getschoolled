@@ -39,6 +39,26 @@ def test_setup_resumes_and_general_courses_remain_optional():
     assert assurance == {"allowed": True, "required": False, "missing": [], "reason": ""}
 
 
+def test_admin_skips_learner_identity_checks():
+    headers, student = _account()
+    student_id = student["id"]
+    blocked = client.get(
+        f"/students/{student_id}/identity-assurance?required=true",
+        headers=headers,
+    ).json()
+    assert blocked["allowed"] is False
+    assert "face" in blocked["missing"]
+    me = client.get("/auth/me", headers=headers).json()
+    identity_main.app.state.accounts.get_by_id(me["id"]).is_admin = True
+    assurance = client.get(
+        f"/students/{student_id}/identity-assurance?required=true",
+        headers=headers,
+    ).json()
+    assert assurance == {"allowed": True, "required": False, "missing": [], "reason": ""}
+    status = client.get("/auth/onboarding-status", headers=headers).json()
+    assert status["completed"] is True
+
+
 def test_setup_assistant_persists_only_the_changed_account(monkeypatch):
     from identity.store import AccountStore
 

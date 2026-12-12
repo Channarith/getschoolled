@@ -3543,7 +3543,29 @@ STUDIO_JS = """
       if (idea) speakText(idea, null, false, 'adapt-resume');
     }
 
+    let operatorIsAdmin = adminFlag;
+    let operatorChecked = adminFlag;
+    async function operatorSkipsLearnerChecks() {
+      if (operatorChecked) return operatorIsAdmin;
+      const token = loginToken();
+      if (!token) return false;
+      try {
+        const res = await fetch('/identity/auth/me', { headers: { authorization: 'Bearer ' + token } });
+        const data = await res.json().catch(() => ({}));
+        operatorIsAdmin = !!(res.ok && data && data.is_admin);
+        operatorChecked = res.ok || res.status === 401 || res.status === 403;
+      } catch (_) {
+        return false;
+      }
+      return operatorIsAdmin;
+    }
+
     async function ensureStudentCamera() {
+      // Face identification, the camera check, and the ID tutorial are for learners.
+      if (await operatorSkipsLearnerChecks()) {
+        announceCamera('off');
+        return;
+      }
       if (studentCamStream) {
         const box = $('student-cam');
         if (box) box.hidden = false;

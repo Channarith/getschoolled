@@ -166,6 +166,10 @@ export default function OnboardingPage() {
     // the face check to a learner this account does not own (404).
     void (async () => {
       const me = await getMe().catch(() => null);
+      if (me?.is_admin) {
+        router.replace("/");
+        return;
+      }
       if (!me) {
         setStudentId(savedStudent);
         if (resumable) setStep(saved as Step);

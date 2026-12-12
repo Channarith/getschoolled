@@ -542,7 +542,8 @@ export default function ClassPage() {
       const accreditation = await getLessonAccreditation(lessonId).catch(() => ({
         requires_identity_assurance: requiresRegisteredAccountForAccreditation(lessonId),
       }));
-      if (accreditation.requires_identity_assurance) {
+      const me = await getMe().catch(() => null);
+      if (accreditation.requires_identity_assurance && !me?.is_admin) {
         const identityStudentId = studentProfile?.id || getStudentId();
         const assurance = await getIdentityAssurance(identityStudentId, true);
         if (!assurance.allowed) {

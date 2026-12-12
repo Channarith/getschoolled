@@ -147,6 +147,19 @@ class TestOrchestratorAccreditationGate:
         assert r.status_code == 428
         assert r.headers["X-AOEP-Gate"] == "identity_assurance_required"
 
+    def test_admin_skips_identity_assurance(self, monkeypatch):
+        def unexpected(*_args, **_kwargs):
+            raise AssertionError("admin must not be sent through identity assurance")
+
+        monkeypatch.setattr("httpx.get", unexpected)
+        monkeypatch.setattr("orchestrator.main._request_is_admin", lambda _auth: True)
+        r = client.post(
+            "/api/sessions",
+            headers=_auth_headers("acct-admin"),
+            json={"lesson_id": CERT_LESSON, "class_type": "solo", "student_id": "student-1"},
+        )
+        assert r.status_code == 200, r.text
+
     def test_accreditation_metadata_endpoint(self):
         r = client.get(f"/api/lessons/{CERT_LESSON}/accreditation")
         assert r.status_code == 200

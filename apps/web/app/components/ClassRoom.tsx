@@ -12,6 +12,7 @@ import {
   getDisclosure,
   getIdentityAssurance,
   getLessonAccreditation,
+  getMe,
   getStudentAdaptation,
   grantReward,
   gradeQuizItem,
@@ -879,16 +880,19 @@ export default function ClassRoom({
     setBusy(true);
     try {
       if (requiresRegisteredAccountForAccreditation(lessonId)) {
-        if (!studentId) {
-          throw new Error("Choose a learner profile before starting this accredited course.");
-        }
-        const assurance = await getIdentityAssurance(studentId, true);
-        if (!assurance.allowed) {
-          const returnTo = `${window.location.pathname}${window.location.search}`;
-          window.location.assign(
-            `/account/camera-check?required=1&returnTo=${encodeURIComponent(returnTo)}`,
-          );
-          return;
+        const me = await getMe().catch(() => null);
+        if (!me?.is_admin) {
+          if (!studentId) {
+            throw new Error("Choose a learner profile before starting this accredited course.");
+          }
+          const assurance = await getIdentityAssurance(studentId, true);
+          if (!assurance.allowed) {
+            const returnTo = `${window.location.pathname}${window.location.search}`;
+            window.location.assign(
+              `/account/camera-check?required=1&returnTo=${encodeURIComponent(returnTo)}`,
+            );
+            return;
+          }
         }
       }
       if (studentId && wellness !== "ok") {

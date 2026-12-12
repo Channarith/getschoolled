@@ -68,7 +68,7 @@ export function CourseClassGate({
       return;
     }
     try {
-      const [, students, accreditation, entitlement] = await Promise.all([
+      const [me, students, accreditation, entitlement] = await Promise.all([
         getMe(),
         listStudents(),
         getLessonAccreditation(courseId),
@@ -86,7 +86,7 @@ export function CourseClassGate({
         setGate("pay");
         return;
       }
-      if (accreditation.requires_identity_assurance && learnerId) {
+      if (accreditation.requires_identity_assurance && learnerId && !me.is_admin) {
         const assurance = await getIdentityAssurance(learnerId, true);
         setGate(assurance.allowed ? "full" : "identity");
         return;
