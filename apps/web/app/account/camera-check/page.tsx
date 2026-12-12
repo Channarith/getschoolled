@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { safeReturnPath } from "../../lib/safeRedirect";
 import { useRouter, useSearchParams } from "next/navigation";
 import BiometricSetupAssistant from "../../components/BiometricSetupAssistant";
-import { completeOnboarding, getToken, listStudents, type StudentProfile } from "../../lib/api";
+import { completeOnboarding, getMe, getToken, listStudents, type StudentProfile } from "../../lib/api";
 import { isRetryableIdentityWrite, queueOnboardingSync } from "../../lib/onboardingSync";
 
 export default function CameraCheckPage() {
@@ -29,6 +29,10 @@ function CameraCheckContent() {
     let cancelled = false;
     let timer: number | undefined;
     const load = (attempt: number) => {
+      getMe().then((me) => {
+        if (cancelled || !me.is_admin) return;
+        router.replace(safeReturnPath(returnTo, "/"));
+      }).catch(() => undefined);
       listStudents().then((result) => {
         if (!cancelled) setStudent(result.students[0] ?? null);
       }).catch((reason) => {
@@ -45,7 +49,7 @@ function CameraCheckContent() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [router]);
+  }, [returnTo, router]);
 
   async function done() {
     if (onboarding) {

@@ -1216,6 +1216,23 @@ export function initCourseVoiceOverlay(opts = {}) {
     overlay.querySelector(".go")?.focus?.({ preventScroll: true });
   }
 
+  async function accountIsAdmin() {
+    try {
+      if (window.localStorage.getItem("aoep_admin") === "1") return true;
+    } catch { /* private mode */ }
+    let token = "";
+    try { token = window.localStorage.getItem("aoep_token") || ""; } catch { token = ""; }
+    if (!token) return false;
+    try {
+      const res = await fetch("/identity/auth/me", { headers: { authorization: "Bearer " + token } });
+      if (!res.ok) return false;
+      const data = await res.json();
+      return Boolean(data && data.is_admin);
+    } catch {
+      return false;
+    }
+  }
+
   function wireDemoHelp() {
     if (document.querySelector(".sala-help")) return;
     if (!options.widget) {
@@ -1225,8 +1242,15 @@ export function initCourseVoiceOverlay(opts = {}) {
     }
     let seen = false;
     try { seen = tutorialStore().getItem(TUTORIAL_KEY) === "1"; } catch { seen = false; }
-    if (!seen) showDemoTutorial(Boolean(options.demo));
-    else reportTutorial("closed");
+    if (seen) {
+      reportTutorial("closed");
+      return;
+    }
+    // The opening tutorial is for learners. An admin goes straight into the lesson.
+    void accountIsAdmin().then((admin) => {
+      if (admin) reportTutorial("closed");
+      else showDemoTutorial(Boolean(options.demo));
+    });
   }
 
   function syncMascot() {

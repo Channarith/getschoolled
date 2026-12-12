@@ -371,6 +371,8 @@ export async function getOnboardingStatus(): Promise<OnboardingStatus> {
 /** Home for a signed-in account. Unfinished setup goes to the assistant. */
 export async function pathAfterAuth(): Promise<"/" | "/onboarding"> {
   try {
+    const me = await getMe().catch(() => null);
+    if (me?.is_admin) return "/";
     const status = await getOnboardingStatus();
     return status.completed ? "/" : "/onboarding";
   } catch {

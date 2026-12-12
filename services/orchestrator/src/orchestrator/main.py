@@ -567,7 +567,7 @@ def api_start_session(
             detail=ACCREDITATION_ACCOUNT_REQUIRED_DETAIL,
             headers={"X-AOEP-Gate": reason},
         )
-    if requires_identity_assurance(req.lesson_id):
+    if requires_identity_assurance(req.lesson_id) and not _request_is_admin(authorization):
         if not req.student_id:
             raise HTTPException(
                 status_code=428,

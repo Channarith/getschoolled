@@ -373,8 +373,10 @@ def delete_my_account(
 def onboarding_status(acct=Depends(current_account)) -> dict:
     from aoep_shared.plan_pricing import tier_requires_payment
 
+    # Operators are already trusted. They are not sent through the learner
+    # tutorial, ID check, or face/voice enrollment.
     return {
-        "completed": acct.onboarding_completed_at is not None,
+        "completed": acct.onboarding_completed_at is not None or bool(acct.is_admin),
         "completed_at": acct.onboarding_completed_at,
         "tier": acct.tier.value,
         "membership_class": acct.membership_class,
@@ -2412,6 +2414,13 @@ def identity_assurance(
     student_id: str, required: bool = False, acct=Depends(current_account)
 ) -> dict:
     student = _owned_student(acct, student_id)
+    if acct.is_admin:
+        return {
+            "allowed": True,
+            "required": False,
+            "missing": [],
+            "reason": "",
+        }
     return certification_assurance(
         student.biometric_setup, assurance_required=required
     ).model_dump()

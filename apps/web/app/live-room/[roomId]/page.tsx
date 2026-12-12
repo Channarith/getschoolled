@@ -7,6 +7,7 @@ import {
   getLiveGiftCatalog,
   getMe,
   getToken,
+  isAdminUnlocked,
   getLearningExperience,
   joinLiveRoom,
   leaveLiveRoom,
@@ -56,6 +57,7 @@ import { useT } from "../../lib/i18n";
 import { buildNarrationSpeakOptions } from "../../lib/narrationTts";
 import { speakNaturally, cancelSpeech } from "../../lib/tts";
 import { resumeSharedAudioContext, unlockWebAudio } from "../../lib/webAudioUnlock";
+import { useIsAdmin } from "../../lib/flags";
 import { createVisionEngine, type VisionEngine } from "../../lib/vision";
 import CameraLightingScreener from "../../components/CameraLightingScreener";
 import CameraQualityGateOverlay from "../../components/CameraQualityGateOverlay";
@@ -896,13 +898,18 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
   const [cameraNote, setCameraNote] = useState("");
   const [insecureOrigin, setInsecureOrigin] = useState(false);
   // Pre-class gate: dark/blurry rooms cannot enter solo or group live class.
-  const [lightingReady, setLightingReady] = useState(false);
+  // Platform admins skip the tutorial, ID check, and face identification.
+  const platformAdmin = useIsAdmin();
+  const [lightingReady, setLightingReady] = useState(() => isAdminUnlocked());
   // The pre-class screener's Night vision choice must carry into the mid-class
   // gate — otherwise a learner who legitimately passed in a dark room gets
   // flagged blocked_dark within seconds and force-disconnected.
   const [nightVision, setNightVision] = useState(false);
   const [qualityVerdict, setQualityVerdict] = useState<LightingVerdict | null>(null);
   const [qualitySecondsLeft, setQualitySecondsLeft] = useState<number | null>(null);
+  useEffect(() => {
+    if (platformAdmin) setLightingReady(true);
+  }, [platformAdmin]);
   const qualityStateRef = useRef<SustainedQualityState>({
     badSinceMs: null,
     countdownStartedMs: null,
@@ -1318,6 +1325,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
     const maxFacesAllowed = Math.max(1, Number(room?.presence_policy?.max_faces_allowed || 1));
     const requireLiveness = room?.presence_policy?.require_liveness ?? true;
     const enabled = Boolean(
+      !platformAdmin &&
       participantId &&
       room?.status === "live" &&
       room?.presenting &&
@@ -1392,6 +1400,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
     cameraOn,
     joinInfo?.participant?.id,
     localStream,
+    platformAdmin,
     room?.presence_policy?.enabled,
     room?.presence_policy?.max_faces_allowed,
     room?.presence_policy?.require_liveness,
@@ -1546,7 +1555,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
   // Mid-class lighting/blur gate: recognition needs a usable frame. Sustained
   // dark or blurry video shows a friendly fix message, then a 10s disconnect.
   useEffect(() => {
-    if (!lightingReady || !cameraOn || !localStream || qualityDisconnectedRef.current) {
+    if (platformAdmin || !lightingReady || !cameraOn || !localStream || qualityDisconnectedRef.current) {
       qualityStateRef.current = {
         badSinceMs: null,
         countdownStartedMs: null,
@@ -1616,7 +1625,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [cameraOn, excuseFromClass, lightingReady, localStream, nightVision]);
+  }, [cameraOn, excuseFromClass, lightingReady, localStream, nightVision, platformAdmin]);
 
   async function handleLeave() {
     if (!me) return;
