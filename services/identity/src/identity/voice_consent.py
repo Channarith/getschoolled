@@ -22,15 +22,20 @@ from fastapi.responses import Response
 AGREEMENTS = ("commercial_use", "model_training", "course_narration", "may_withdraw")
 ROLES = ("owner", "employee")
 MAX_AUDIO = 6_000_000
+MAX_TAKE = 3_000_000
+MAX_TAKES = 12
+MAX_TOTAL = 16_000_000
 PREFIX = "voice-consent"
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_TAKE = re.compile(r"^[a-z]{2,4}-\d{1,2}$")
 _HITS: dict[str, list[float]] = {}
 
 
 class ConsentStore(Protocol):
-    def save(self, record: dict, audio: bytes) -> dict: ...
+    def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict: ...
     def list_records(self) -> list[dict]: ...
     def audio_of(self, item_id: str) -> tuple[bytes, str] | None: ...
+    def take_of(self, item_id: str, take_id: str) -> tuple[bytes, str] | None: ...
     def decide(self, item_id: str, use_on_website: bool) -> dict | None: ...
 
 
@@ -38,10 +43,13 @@ class MemoryStore:
     def __init__(self) -> None:
         self.records: dict[str, dict] = {}
         self.audio: dict[str, tuple[bytes, str]] = {}
+        self.takes: dict[str, dict[str, tuple[bytes, str]]] = {}
 
-    def save(self, record: dict, audio: bytes) -> dict:
+    def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict:
         self.records[record["id"]] = dict(record)
         self.audio[record["id"]] = (audio, record["content_type"])
+        if takes:
+            self.takes[record["id"]] = {key: (blob, record["content_type"]) for key, blob in takes.items()}
         return dict(record)
 
     def list_records(self) -> list[dict]:
@@ -49,6 +57,9 @@ class MemoryStore:
 
     def audio_of(self, item_id: str) -> tuple[bytes, str] | None:
         return self.audio.get(item_id)
+
+    def take_of(self, item_id: str, take_id: str) -> tuple[bytes, str] | None:
+        return self.takes.get(item_id, {}).get(take_id)
 
     def decide(self, item_id: str, use_on_website: bool) -> dict | None:
         row = self.records.get(item_id)
@@ -80,7 +91,7 @@ class BucketStore:
     def _bucket(self) -> str:
         return os.environ["OBJECT_STORE_BUCKET"].strip()
 
-    def save(self, record: dict, audio: bytes) -> dict:
+    def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict:
         client = self._client()
         bucket = self._bucket()
         item_id = record["id"]
@@ -90,6 +101,13 @@ class BucketStore:
             Body=audio,
             ContentType=record["content_type"],
         )
+        for take_id, blob in (takes or {}).items():
+            client.put_object(
+                Bucket=bucket,
+                Key=f"{PREFIX}/{item_id}/takes/{take_id}",
+                Body=blob,
+                ContentType=record["content_type"],
+            )
         client.put_object(
             Bucket=bucket,
             Key=f"{PREFIX}/{item_id}/record.json",
@@ -132,6 +150,19 @@ class BucketStore:
         bucket = self._bucket()
         try:
             obj = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/audio")
+        except Exception:
+            return None
+        data = obj["Body"].read()
+        ctype = obj.get("ContentType") or "application/octet-stream"
+        return data, ctype
+
+    def take_of(self, item_id: str, take_id: str) -> tuple[bytes, str] | None:
+        if not _ID.match(item_id) or not _TAKE.match(take_id):
+            return None
+        client = self._client()
+        bucket = self._bucket()
+        try:
+            obj = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/takes/{take_id}")
         except Exception:
             return None
         data = obj["Body"].read()
@@ -189,6 +220,41 @@ def _norm_name(value: str) -> str:
     return " ".join((value or "").split())
 
 
+def _decode_audio(raw: object, limit: int) -> bytes:
+    try:
+        audio = base64.b64decode(str(raw or ""), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="the recording could not be read") from None
+    if not audio or len(audio) > limit:
+        raise HTTPException(status_code=422, detail="record between a moment of speech and about a minute")
+    return audio
+
+
+def _readings(raw: object) -> tuple[list[dict], dict[str, bytes]]:
+    """The training lines, when the page sends them. An empty list means the older single-clip body."""
+    if raw is None:
+        return [], {}
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_TAKES:
+        raise HTTPException(status_code=422, detail="record each reading on the page")
+    readings: list[dict] = []
+    takes: dict[str, bytes] = {}
+    total = 0
+    for item in raw:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="record each reading on the page")
+        take_id = str(item.get("id") or "")
+        text = " ".join(str(item.get("text") or "").split())
+        if not _TAKE.match(take_id) or take_id in takes or not text or len(text) > 500:
+            raise HTTPException(status_code=422, detail="record each reading on the page")
+        audio = _decode_audio(item.get("audio_b64"), MAX_TAKE)
+        total += len(audio)
+        if total > MAX_TOTAL:
+            raise HTTPException(status_code=422, detail="the readings are too long; record each line once")
+        takes[take_id] = audio
+        readings.append({"id": take_id, "text": text, "bytes": len(audio)})
+    return readings, takes
+
+
 def _public(row: dict) -> dict:
     return {
         "id": row.get("id", ""),
@@ -197,6 +263,12 @@ def _public(row: dict) -> dict:
         "created_at": row.get("created_at", ""),
         "bytes": row.get("bytes", 0),
         "content_type": row.get("content_type", ""),
+        "language": row.get("language", ""),
+        "readings": [
+            {"id": item.get("id", ""), "text": item.get("text", ""), "bytes": item.get("bytes", 0)}
+            for item in (row.get("readings") or [])
+            if isinstance(item, dict)
+        ],
         "use_on_website": bool(row.get("use_on_website")),
     }
 
@@ -225,12 +297,12 @@ def install(app, require_admin) -> None:
         content_type = str(body.get("content_type") or "audio/webm").split(";")[0].strip().lower()
         if not content_type.startswith("audio/"):
             raise HTTPException(status_code=422, detail="the recording must be audio")
-        try:
-            audio = base64.b64decode(str(body.get("audio_b64") or ""), validate=True)
-        except (binascii.Error, ValueError):
-            raise HTTPException(status_code=422, detail="the recording could not be read") from None
-        if not audio or len(audio) > MAX_AUDIO:
-            raise HTTPException(status_code=422, detail="record between a moment of speech and about a minute")
+        language = str(body.get("language") or "").strip().lower()
+        readings, takes = _readings(body.get("takes"))
+        if readings:
+            audio = next(iter(takes.values()))
+        else:
+            audio = _decode_audio(body.get("audio_b64"), MAX_AUDIO)
         item_id = str(uuid.uuid4())
         record = {
             "id": item_id,
@@ -240,14 +312,16 @@ def install(app, require_admin) -> None:
             "agreements": list(AGREEMENTS),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "content_type": content_type,
-            "bytes": len(audio),
+            "bytes": sum(len(blob) for blob in takes.values()) if takes else len(audio),
+            "language": language,
+            "readings": readings,
             "use_on_website": False,
         }
         try:
-            get_store(app).save(record, audio)
+            get_store(app).save(record, audio, takes or None)
         except Exception as exc:
             raise HTTPException(status_code=503, detail="the recording could not be saved") from exc
-        return {"saved": True, "id": item_id, "name": name}
+        return {"saved": True, "id": item_id, "name": name, "readings": len(readings)}
 
     @app.get("/pvt/voice-consent")
     def list_voice_consent(_acct=Depends(require_admin)) -> dict:
@@ -262,6 +336,16 @@ def install(app, require_admin) -> None:
         if not _ID.match(item_id):
             raise HTTPException(status_code=404, detail="no such recording")
         found = get_store(app).audio_of(item_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="no such recording")
+        data, content_type = found
+        return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
+
+    @app.get("/pvt/voice-consent/{item_id}/takes/{take_id}")
+    def voice_consent_take(item_id: str, take_id: str, _acct=Depends(require_admin)) -> Response:
+        if not _ID.match(item_id) or not _TAKE.match(take_id):
+            raise HTTPException(status_code=404, detail="no such recording")
+        found = get_store(app).take_of(item_id, take_id)
         if found is None:
             raise HTTPException(status_code=404, detail="no such recording")
         data, content_type = found
