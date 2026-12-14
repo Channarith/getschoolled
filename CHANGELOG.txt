@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-14 - v0.97.98 - After the disclosure is signed, /pvt/enrollment shows each training line to record. Every reading is stored on Vultr for an admin to play.
 - 2026-12-13 - v0.97.97 - Private voice enrollment at /pvt/enrollment stores the recording and signature on Vultr for an admin to review before it is used. Channarith is listed for Khmer, and Wei is listed for Chinese and for Cantonese.
 - 2026-12-11 - v0.97.96 - Solo classes narrate for the signed-in admin, and the session cookie is used when a stale bearer would make live-room calls return 401. A full course starts narration on the first tap inside the lesson. A picked company voice keeps its gender when a clip is missing, and the voice-model checksum matches the current WeSpeaker file.
 - 2026-12-11 - v0.97.95 - Admin accounts skip the learner tutorial, the photo-ID check, and face identification. Those checks stay on for everyone else.

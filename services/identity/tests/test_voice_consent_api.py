@@ -64,6 +64,26 @@ def test_a_person_can_record_and_only_an_admin_can_hear_it():
     assert marked.json()["use_on_website"] is True
 
 
+def test_each_reading_is_stored_and_an_admin_can_play_it():
+    admin, admin_headers, _member, _member_headers = setup()
+    saved = TestClient(app).post("/pvt/voice-consent", json=_body(
+        language="en",
+        takes=[
+            {"id": "en-1", "text": "Good morning.", "audio_b64": AUDIO},
+            {"id": "en-2", "text": "Read the next line.", "audio_b64": base64.b64encode(b"RIFF" + b"\x01" * 16).decode()},
+        ],
+    ))
+    assert saved.status_code == 200, saved.text
+    item_id = saved.json()["id"]
+    assert saved.json()["readings"] == 2
+    listed = admin.get("/pvt/voice-consent", headers=admin_headers)
+    readings = listed.json()["people"][0]["readings"]
+    assert [row["id"] for row in readings] == ["en-1", "en-2"]
+    second = admin.get(f"/pvt/voice-consent/{item_id}/takes/en-2", headers=admin_headers)
+    assert second.status_code == 200
+    assert second.content.startswith(b"RIFF")
+
+
 def test_a_signature_that_does_not_match_the_name_is_refused():
     setup()
     resp = client.post("/pvt/voice-consent", json=_body(signature="Someone Else"))
