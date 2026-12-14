@@ -261,6 +261,9 @@ def publish(root: Path, manifest: dict | None = None, check_consent=None, review
         entry = {"id": v["id"], "label": shown, "ai_label": v.get("ai_label", f"AI-generated voice of {label}"), "active": active}
         if v.get("primary_lang"):
             entry["primary_lang"] = v["primary_lang"]
+        langs = [str(code).strip() for code in (v.get("langs") or []) if str(code).strip()]
+        if langs:
+            entry["langs"] = langs
         if v.get("gender") in ("male", "female"):
             entry["gender"] = v["gender"]   # the pages fall back to an edge voice of this gender when a clip is missing
         entry["name"] = v["label"]          # the bare name ("Sage"): the picker writes "Salane Voice (Sage)" for the default

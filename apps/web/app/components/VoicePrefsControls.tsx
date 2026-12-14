@@ -6,7 +6,7 @@ import { getTtsVoices, type VoiceGroup } from "../lib/api";
 import {
   DEFAULT_VOICE_ID, VOICE_CHOICE_EVENT, defaultCloneVoice, explicitEdgeVoice, getSelectedVoice, loadCloneVoices, salaneVoiceLabel, setExplicitEdgeVoice, setSelectedVoice, type CloneVoice,
 } from "../lib/cloneVoice";
-import { AUTO_PREFIX, CUSTOM_PREFIX, buildVoiceOptions, filterVoiceOptions, selectedVoiceValue } from "../lib/voicePicker";
+import { AUTO_PREFIX, CUSTOM_PREFIX, buildVoiceOptions, filterVoiceOptions, parseCloneOption, selectedVoiceValue } from "../lib/voicePicker";
 import { languageForGroup, languageForVoice, type VoiceChoice } from "../lib/voiceLanguage";
 import { LANGUAGE_LIST, LOCALES } from "../lib/i18n-strings";
 import { useT } from "../lib/i18n";
@@ -90,7 +90,8 @@ export default function VoicePrefsControls() {
 
   function chooseVoice(picked: string) {
     if (picked.startsWith(CUSTOM_PREFIX)) {
-      const id = picked.slice(CUSTOM_PREFIX.length);
+      const parsed = parseCloneOption(picked);
+      const id = parsed.id;
       setSelectedVoice(id);   // same stored choice as the demo narrator selector
       const clone = clones.find((v) => v.id === id);
       const gender: VoiceGenderPref | undefined = clone?.gender === "male" || clone?.gender === "female" ? clone.gender : undefined;
@@ -99,7 +100,12 @@ export default function VoicePrefsControls() {
       setVoiceId("");
       setServerVoice("");
       applyVoicePrefsToTts(setVoicePrefs(gender ? { voiceId: "", voiceGender: gender } : { voiceId: "" }));
-      followLanguage({ type: "clone", id });
+      if (parsed.lang) {
+        const next = languageForGroup(parsed.lang, locale, LOCALES);
+        if (next && next !== locale) setLocale(next as typeof locale);
+      } else {
+        followLanguage({ type: "clone", id });
+      }
       return;
     }
     if (picked.startsWith(AUTO_PREFIX)) {
