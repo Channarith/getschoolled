@@ -71,7 +71,50 @@ export const AUTO_PREFIX = "auto:";
 
 export type VoiceOption = { value: string; label: string; locale: string };
 export type VoiceOptionGroup = { key: string; label: string; english: string; options: VoiceOption[] };
-export type PickerClone = { id: string; label: string; name?: string; primary_lang?: string; default?: boolean; active?: boolean; kind?: string };
+export type PickerClone = {
+  id: string; label: string; name?: string; primary_lang?: string; langs?: string[];
+  default?: boolean; active?: boolean; kind?: string;
+};
+
+/**
+ * Languages a company voice is listed under, besides the one language buildVoiceOptions already uses.
+ * Channarith was enrolled in English and is also offered for Khmer. Wei was enrolled in Cantonese and is
+ * also offered for Chinese. The published voices.json can carry the same list; these stay so the site
+ * shows them before that file is republished.
+ */
+const ALSO_LANGS: Record<string, string[]> = {
+  channarith: ["km"],
+  wei: ["zh", "yue"],
+};
+
+/** Group keys this voice appears in. The recorded language is first; later ones are the extra listings. */
+export function voiceListingLangs(c: PickerClone): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (lang: string) => {
+    const key = groupKeyForVoice(lang);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(key);
+  };
+  push(c.primary_lang || "en");
+  for (const lang of [...(c.langs || []), ...(ALSO_LANGS[c.id] || [])]) push(lang);
+  return out;
+}
+
+/** "clone:wei" for the voice's own language, "clone:wei@zh" when the same voice is listed under another. */
+export function cloneOptionValue(id: string, lang: string, home: string): string {
+  return lang === home ? `${CUSTOM_PREFIX}${id}` : `${CUSTOM_PREFIX}${id}@${lang}`;
+}
+
+/** Split a picker value into the voice id and the language group it was chosen from ("" for the voice's own language). */
+export function parseCloneOption(value: string): { id: string; lang: string } {
+  if (!value.startsWith(CUSTOM_PREFIX)) return { id: "", lang: "" };
+  const raw = value.slice(CUSTOM_PREFIX.length);
+  const at = raw.lastIndexOf("@");
+  if (at <= 0) return { id: raw, lang: "" };
+  return { id: raw.slice(0, at), lang: raw.slice(at + 1) };
+}
 
 function displayName(code: string, inLocale: string): string {
   try {
@@ -120,9 +163,19 @@ export function buildVoiceOptions(input: {
   }
   for (const c of clones) {
     if (c.active === false || (c.default && hasDefault)) continue;   // Sage is the English group's first entry, not a second copy
-    const g = group(groupKeyForVoice(c.primary_lang || "en"));
     const name = c.kind === "stock" ? (c.name || c.label) : c.label;
-    g.options.unshift({ value: `${CUSTOM_PREFIX}${c.id}`, label: withLanguage(name, g.label), locale: c.primary_lang || "en" });
+    const langs = voiceListingLangs(c);
+    const home = langs[0] || "en";
+    for (const key of langs) {
+      const g = group(key);
+      const option = {
+        value: cloneOptionValue(c.id, key, home),
+        label: withLanguage(name, g.label),
+        locale: key,
+      };
+      if (key === home) g.options.unshift(option);
+      else g.options.push(option);
+    }
   }
   const english = group("en");   // English always exists: it carries Sage even when the catalog is offline
   english.options.unshift({
@@ -149,7 +202,12 @@ export function filterVoiceOptions(groups: VoiceOptionGroup[], query: string, ke
 /** The option the select shows: the picked voice, else the first voice that speaks the current language, else Sage. */
 export function selectedVoiceValue(input: { cloneId: string; cloneListed: boolean; savedVoiceId: string; locale: string; groups: VoiceOptionGroup[] }): string {
   const { cloneId, cloneListed, savedVoiceId, locale, groups } = input;
-  if (cloneId && cloneListed) return `${CUSTOM_PREFIX}${cloneId}`;
+  if (cloneId && cloneListed) {
+    const family = groupKeyForVoice(locale);
+    const suffixed = `${CUSTOM_PREFIX}${cloneId}@${family}`;
+    if (groups.some((g) => g.options.some((o) => o.value === suffixed))) return suffixed;
+    return `${CUSTOM_PREFIX}${cloneId}`;
+  }
   if (savedVoiceId) return savedVoiceId;
   const match = groups.find((g) => g.key === groupKeyForVoice(locale));
   if (match?.options[0]) return match.options[0].value;

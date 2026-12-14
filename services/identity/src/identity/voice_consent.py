@@ -1,0 +1,279 @@
+"""Private company-voice consent recordings stored on Vultr object storage.
+
+The public narrator list is separate. A person can sign and record at
+/pvt/enrollment. An operator admin can listen and mark a recording for the
+website. Marking does not publish clips.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import os
+import re
+import time
+import uuid
+from typing import Any, Protocol
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import Response
+
+AGREEMENTS = ("commercial_use", "model_training", "course_narration", "may_withdraw")
+ROLES = ("owner", "employee")
+MAX_AUDIO = 6_000_000
+PREFIX = "voice-consent"
+_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_HITS: dict[str, list[float]] = {}
+
+
+class ConsentStore(Protocol):
+    def save(self, record: dict, audio: bytes) -> dict: ...
+    def list_records(self) -> list[dict]: ...
+    def audio_of(self, item_id: str) -> tuple[bytes, str] | None: ...
+    def decide(self, item_id: str, use_on_website: bool) -> dict | None: ...
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.records: dict[str, dict] = {}
+        self.audio: dict[str, tuple[bytes, str]] = {}
+
+    def save(self, record: dict, audio: bytes) -> dict:
+        self.records[record["id"]] = dict(record)
+        self.audio[record["id"]] = (audio, record["content_type"])
+        return dict(record)
+
+    def list_records(self) -> list[dict]:
+        return sorted(self.records.values(), key=lambda row: row.get("created_at", ""), reverse=True)
+
+    def audio_of(self, item_id: str) -> tuple[bytes, str] | None:
+        return self.audio.get(item_id)
+
+    def decide(self, item_id: str, use_on_website: bool) -> dict | None:
+        row = self.records.get(item_id)
+        if row is None:
+            return None
+        row["use_on_website"] = bool(use_on_website)
+        return dict(row)
+
+
+class BucketStore:
+    """Private prefix voice-consent/ on the cluster bucket. No public ACL."""
+
+    def _client(self):
+        import boto3
+        from botocore.config import Config
+
+        from aoep_shared.providers.object_store import _s3_region
+
+        endpoint = os.environ["OBJECT_STORE_ENDPOINT"].strip()
+        return boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=os.environ["OBJECT_STORE_ACCESS_KEY"].strip(),
+            aws_secret_access_key=os.environ["OBJECT_STORE_SECRET_KEY"].strip(),
+            region_name=_s3_region(endpoint),
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
+
+    def _bucket(self) -> str:
+        return os.environ["OBJECT_STORE_BUCKET"].strip()
+
+    def save(self, record: dict, audio: bytes) -> dict:
+        client = self._client()
+        bucket = self._bucket()
+        item_id = record["id"]
+        client.put_object(
+            Bucket=bucket,
+            Key=f"{PREFIX}/{item_id}/audio",
+            Body=audio,
+            ContentType=record["content_type"],
+        )
+        client.put_object(
+            Bucket=bucket,
+            Key=f"{PREFIX}/{item_id}/record.json",
+            Body=json.dumps(record).encode("utf-8"),
+            ContentType="application/json",
+        )
+        return dict(record)
+
+    def list_records(self) -> list[dict]:
+        client = self._client()
+        bucket = self._bucket()
+        rows: list[dict] = []
+        token = None
+        while True:
+            kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": f"{PREFIX}/"}
+            if token:
+                kwargs["ContinuationToken"] = token
+            page = client.list_objects_v2(**kwargs)
+            for item in page.get("Contents") or []:
+                key = item.get("Key") or ""
+                if not key.endswith("/record.json"):
+                    continue
+                body = client.get_object(Bucket=bucket, Key=key)["Body"].read()
+                try:
+                    row = json.loads(body.decode("utf-8"))
+                except (UnicodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(row, dict) and row.get("id"):
+                    rows.append(row)
+            if not page.get("IsTruncated"):
+                break
+            token = page.get("NextContinuationToken")
+        rows.sort(key=lambda row: row.get("created_at", ""), reverse=True)
+        return rows
+
+    def audio_of(self, item_id: str) -> tuple[bytes, str] | None:
+        if not _ID.match(item_id):
+            return None
+        client = self._client()
+        bucket = self._bucket()
+        try:
+            obj = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/audio")
+        except Exception:
+            return None
+        data = obj["Body"].read()
+        ctype = obj.get("ContentType") or "application/octet-stream"
+        return data, ctype
+
+    def decide(self, item_id: str, use_on_website: bool) -> dict | None:
+        if not _ID.match(item_id):
+            return None
+        client = self._client()
+        bucket = self._bucket()
+        key = f"{PREFIX}/{item_id}/record.json"
+        try:
+            raw = client.get_object(Bucket=bucket, Key=key)["Body"].read()
+            row = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(row, dict):
+            return None
+        row["use_on_website"] = bool(use_on_website)
+        client.put_object(Bucket=bucket, Key=key, Body=json.dumps(row).encode("utf-8"), ContentType="application/json")
+        return row
+
+
+def bucket_ready() -> bool:
+    needed = ("OBJECT_STORE_ENDPOINT", "OBJECT_STORE_BUCKET", "OBJECT_STORE_ACCESS_KEY", "OBJECT_STORE_SECRET_KEY")
+    return all(os.environ.get(name, "").strip() for name in needed)
+
+
+def get_store(app) -> ConsentStore:
+    store = getattr(app.state, "voice_consent_store", None)
+    if store is not None:
+        return store
+    store = BucketStore() if bucket_ready() else MemoryStore()
+    app.state.voice_consent_store = store
+    return store
+
+
+def reset_rate_limit() -> None:
+    _HITS.clear()
+
+
+def _limited(ip: str) -> bool:
+    now = time.time()
+    window = [stamp for stamp in _HITS.get(ip, []) if now - stamp < 3600]
+    if len(window) >= 8:
+        _HITS[ip] = window
+        return True
+    window.append(now)
+    _HITS[ip] = window
+    return False
+
+
+def _norm_name(value: str) -> str:
+    return " ".join((value or "").split())
+
+
+def _public(row: dict) -> dict:
+    return {
+        "id": row.get("id", ""),
+        "name": row.get("name", ""),
+        "role": row.get("role", ""),
+        "created_at": row.get("created_at", ""),
+        "bytes": row.get("bytes", 0),
+        "content_type": row.get("content_type", ""),
+        "use_on_website": bool(row.get("use_on_website")),
+    }
+
+
+def install(app, require_admin) -> None:
+    @app.post("/pvt/voice-consent")
+    def submit_voice_consent(body: dict, request: Request) -> dict:
+        from aoep_shared.client_ip import client_ip
+
+        peer = request.client.host if request.client else ""
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        if _limited(client_ip(headers, peer)):
+            raise HTTPException(status_code=429, detail="too many recordings from this address; try again later")
+        name = _norm_name(str(body.get("name") or ""))
+        signature = _norm_name(str(body.get("signature") or ""))
+        role = str(body.get("role") or "")
+        agreed = body.get("agreements") or []
+        if len(name) < 2 or len(name) > 80:
+            raise HTTPException(status_code=422, detail="enter the person's full name")
+        if signature != name:
+            raise HTTPException(status_code=422, detail="the typed signature must match the name")
+        if role not in ROLES:
+            raise HTTPException(status_code=422, detail="role must be owner or employee")
+        if not isinstance(agreed, list) or any(item not in agreed for item in AGREEMENTS):
+            raise HTTPException(status_code=422, detail="all four agreements are required")
+        content_type = str(body.get("content_type") or "audio/webm").split(";")[0].strip().lower()
+        if not content_type.startswith("audio/"):
+            raise HTTPException(status_code=422, detail="the recording must be audio")
+        try:
+            audio = base64.b64decode(str(body.get("audio_b64") or ""), validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=422, detail="the recording could not be read") from None
+        if not audio or len(audio) > MAX_AUDIO:
+            raise HTTPException(status_code=422, detail="record between a moment of speech and about a minute")
+        item_id = str(uuid.uuid4())
+        record = {
+            "id": item_id,
+            "name": name,
+            "role": role,
+            "signature": signature,
+            "agreements": list(AGREEMENTS),
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "content_type": content_type,
+            "bytes": len(audio),
+            "use_on_website": False,
+        }
+        try:
+            get_store(app).save(record, audio)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="the recording could not be saved") from exc
+        return {"saved": True, "id": item_id, "name": name}
+
+    @app.get("/pvt/voice-consent")
+    def list_voice_consent(_acct=Depends(require_admin)) -> dict:
+        try:
+            rows = get_store(app).list_records()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="the recordings could not be listed") from exc
+        return {"people": [_public(row) for row in rows]}
+
+    @app.get("/pvt/voice-consent/{item_id}/audio")
+    def voice_consent_audio(item_id: str, _acct=Depends(require_admin)) -> Response:
+        if not _ID.match(item_id):
+            raise HTTPException(status_code=404, detail="no such recording")
+        found = get_store(app).audio_of(item_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="no such recording")
+        data, content_type = found
+        return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
+
+    @app.post("/pvt/voice-consent/{item_id}/decision")
+    def voice_consent_decision(item_id: str, body: dict, _acct=Depends(require_admin)) -> dict:
+        if not _ID.match(item_id):
+            raise HTTPException(status_code=404, detail="no such recording")
+        if "use_on_website" not in body:
+            raise HTTPException(status_code=422, detail="use_on_website is required")
+        row = get_store(app).decide(item_id, bool(body.get("use_on_website")))
+        if row is None:
+            raise HTTPException(status_code=404, detail="no such recording")
+        return _public(row)

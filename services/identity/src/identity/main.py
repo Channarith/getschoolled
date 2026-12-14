@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from .store import AccountStore, BillingAddress, ClassContext, Enrollment, EnrollmentStatus
 from .persistence import load_from_redis
+from .voice_consent import install as install_voice_consent
 
 app = create_service("identity")
 app.state.accounts = AccountStore()
@@ -2961,3 +2962,6 @@ def admin_presence(_acct=Depends(require_admin_account)) -> dict:
         "users": sorted(users, key=lambda u: -u.get("seen_at", 0))[:200],
         "window_seconds": _PRESENCE_TTL,
     }
+
+
+install_voice_consent(app, require_admin_account)

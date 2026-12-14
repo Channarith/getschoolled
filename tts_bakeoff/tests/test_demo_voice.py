@@ -184,14 +184,16 @@ def test_drivers_ed_capture_collapses_duplicates(monkeypatch) -> None:
 
 def test_publish_carries_voice_gender_for_the_same_gender_fallback(tmp_path):
     manifest = {"voices": [
-        {"id": "channarith", "label": "Channarith", "speaker": "channarith", "model": "voxcpm2", "active": True, "primary_lang": "en", "gender": "male"},
-        {"id": "wei", "label": "Wei", "speaker": "wei", "model": "voxcpm2", "active": True, "primary_lang": "yue", "gender": "female"},
+        {"id": "channarith", "label": "Channarith", "speaker": "channarith", "model": "voxcpm2", "active": True, "primary_lang": "en", "langs": ["en", "km"], "gender": "male"},
+        {"id": "wei", "label": "Wei", "speaker": "wei", "model": "voxcpm2", "active": True, "primary_lang": "yue", "langs": ["zh", "yue"], "gender": "female"},
         {"id": "other", "label": "Other", "speaker": "other", "model": "voxcpm2", "active": True, "primary_lang": "en", "gender": "robot"},
     ]}
     doc = rd.publish(tmp_path, manifest=manifest, check_consent=lambda speaker: True)
     by_id = {v["id"]: v for v in doc["voices"]}
     assert by_id["channarith"]["gender"] == "male"
+    assert by_id["channarith"]["langs"] == ["en", "km"]
     assert by_id["wei"]["gender"] == "female"
+    assert by_id["wei"]["langs"] == ["zh", "yue"]
     assert "gender" not in by_id["other"]   # only male/female are published
 
 
