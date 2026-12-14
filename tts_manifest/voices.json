@@ -7,6 +7,7 @@
       "model": "voxcpm2",
       "active": true,
       "primary_lang": "en",
+      "langs": ["en", "km"],
       "ai_label": "AI-generated voice of Channarith",
       "gender": "male"
     },
@@ -27,6 +28,7 @@
       "model": "voxcpm2",
       "active": true,
       "primary_lang": "yue",
+      "langs": ["zh", "yue"],
       "ai_label": "AI-generated voice of Wei",
       "gender": "female"
     },
