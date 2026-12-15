@@ -10,11 +10,14 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import os
 import re
 import time
 import uuid
 from typing import Any, Protocol
+
+logger = logging.getLogger("aoep.voice_consent")
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -69,10 +72,41 @@ class MemoryStore:
         return dict(row)
 
 
+def vultr_client_config() -> dict:
+    """boto3 1.43 checksums make Vultr drop the upload. Turn them off."""
+    from aoep_shared.translation_store import s3_client_config
+
+    cfg = s3_client_config()
+    cfg["connect_timeout"] = 10
+    cfg["read_timeout"] = 60
+    return cfg
+
+
+def _audio_ext(content_type: str) -> str:
+    ctype = (content_type or "").lower()
+    if "webm" in ctype:
+        return "webm"
+    if "wav" in ctype:
+        return "wav"
+    if "mpeg" in ctype or "mp3" in ctype:
+        return "mp3"
+    if "mp4" in ctype or "m4a" in ctype or "aac" in ctype:
+        return "m4a"
+    if "ogg" in ctype:
+        return "ogg"
+    return "bin"
+
+
 class BucketStore:
     """Private prefix voice-consent/ on the cluster bucket. No public ACL."""
 
+    def __init__(self, client: Any = None, bucket: str = "") -> None:
+        self._injected = client
+        self._injected_bucket = bucket
+
     def _client(self):
+        if self._injected is not None:
+            return self._injected
         import boto3
         from botocore.config import Config
 
@@ -85,34 +119,42 @@ class BucketStore:
             aws_access_key_id=os.environ["OBJECT_STORE_ACCESS_KEY"].strip(),
             aws_secret_access_key=os.environ["OBJECT_STORE_SECRET_KEY"].strip(),
             region_name=_s3_region(endpoint),
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            config=Config(**vultr_client_config()),
         )
 
     def _bucket(self) -> str:
+        if self._injected_bucket:
+            return self._injected_bucket
         return os.environ["OBJECT_STORE_BUCKET"].strip()
+
+    def _put(self, client, bucket: str, key: str, body: bytes, content_type: str) -> None:
+        client.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
 
     def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict:
         client = self._client()
         bucket = self._bucket()
         item_id = record["id"]
-        client.put_object(
-            Bucket=bucket,
-            Key=f"{PREFIX}/{item_id}/audio",
-            Body=audio,
-            ContentType=record["content_type"],
-        )
+        ext = _audio_ext(record["content_type"])
+        self._put(client, bucket, f"{PREFIX}/{item_id}/audio", audio, record["content_type"])
+        self._put(client, bucket, f"{PREFIX}/{item_id}/audio.{ext}", audio, record["content_type"])
+        texts = {
+            str(item.get("id")): str(item.get("text") or "")
+            for item in (record.get("readings") or [])
+            if isinstance(item, dict)
+        }
         for take_id, blob in (takes or {}).items():
-            client.put_object(
-                Bucket=bucket,
-                Key=f"{PREFIX}/{item_id}/takes/{take_id}",
-                Body=blob,
-                ContentType=record["content_type"],
-            )
-        client.put_object(
-            Bucket=bucket,
-            Key=f"{PREFIX}/{item_id}/record.json",
-            Body=json.dumps(record).encode("utf-8"),
-            ContentType="application/json",
+            self._put(client, bucket, f"{PREFIX}/{item_id}/takes/{take_id}", blob, record["content_type"])
+            self._put(client, bucket, f"{PREFIX}/{item_id}/takes/{take_id}.{ext}", blob, record["content_type"])
+            transcript = (
+                f"language: {record.get('language') or ''}\n"
+                f"id: {take_id}\n"
+                f"name: {record.get('name') or ''}\n\n"
+                f"{texts.get(take_id, '')}\n"
+            ).encode("utf-8")
+            self._put(client, bucket, f"{PREFIX}/{item_id}/takes/{take_id}.txt", transcript, "text/plain; charset=utf-8")
+        self._put(
+            client, bucket, f"{PREFIX}/{item_id}/record.json",
+            json.dumps(record).encode("utf-8"), "application/json",
         )
         return dict(record)
 
@@ -148,9 +190,14 @@ class BucketStore:
             return None
         client = self._client()
         bucket = self._bucket()
-        try:
-            obj = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/audio")
-        except Exception:
+        obj = None
+        for key in (f"{PREFIX}/{item_id}/audio", *(f"{PREFIX}/{item_id}/audio.{ext}" for ext in ("webm", "wav", "mp3", "m4a", "ogg", "bin"))):
+            try:
+                obj = client.get_object(Bucket=bucket, Key=key)
+                break
+            except Exception:
+                obj = None
+        if obj is None:
             return None
         data = obj["Body"].read()
         ctype = obj.get("ContentType") or "application/octet-stream"
@@ -161,9 +208,16 @@ class BucketStore:
             return None
         client = self._client()
         bucket = self._bucket()
-        try:
-            obj = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/takes/{take_id}")
-        except Exception:
+        obj = None
+        keys = [f"{PREFIX}/{item_id}/takes/{take_id}"]
+        keys.extend(f"{PREFIX}/{item_id}/takes/{take_id}.{ext}" for ext in ("webm", "wav", "mp3", "m4a", "ogg", "bin"))
+        for key in keys:
+            try:
+                obj = client.get_object(Bucket=bucket, Key=key)
+                break
+            except Exception:
+                obj = None
+        if obj is None:
             return None
         data = obj["Body"].read()
         ctype = obj.get("ContentType") or "application/octet-stream"
@@ -192,11 +246,42 @@ def bucket_ready() -> bool:
     return all(os.environ.get(name, "").strip() for name in needed)
 
 
+class UnconfiguredStore:
+    """Cloud identity has several pods. An in-memory save would report success and then vanish."""
+
+    def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict:
+        raise RuntimeError("object storage is not configured")
+
+    def list_records(self) -> list[dict]:
+        raise RuntimeError("object storage is not configured")
+
+    def audio_of(self, item_id: str) -> tuple[bytes, str] | None:
+        raise RuntimeError("object storage is not configured")
+
+    def take_of(self, item_id: str, take_id: str) -> tuple[bytes, str] | None:
+        raise RuntimeError("object storage is not configured")
+
+    def decide(self, item_id: str, use_on_website: bool) -> dict | None:
+        raise RuntimeError("object storage is not configured")
+
+
+def _production() -> bool:
+    return os.environ.get("DEPLOY_MODE", "local").strip().lower() in {"cloud", "prod", "production"}
+
+
+def store_for_environment() -> ConsentStore:
+    if bucket_ready():
+        return BucketStore()
+    if _production():
+        return UnconfiguredStore()
+    return MemoryStore()
+
+
 def get_store(app) -> ConsentStore:
     store = getattr(app.state, "voice_consent_store", None)
     if store is not None:
         return store
-    store = BucketStore() if bucket_ready() else MemoryStore()
+    store = store_for_environment()
     app.state.voice_consent_store = store
     return store
 
@@ -320,6 +405,7 @@ def install(app, require_admin) -> None:
         try:
             get_store(app).save(record, audio, takes or None)
         except Exception as exc:
+            logger.exception("voice enrollment recording was not stored")
             raise HTTPException(status_code=503, detail="the recording could not be saved") from exc
         return {"saved": True, "id": item_id, "name": name, "readings": len(readings)}
 
