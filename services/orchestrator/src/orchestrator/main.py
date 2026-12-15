@@ -60,9 +60,23 @@ _request_authorization: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 
 
+def _request_bearer(request: Request) -> str:
+    """The login cookie is the browser session. A stale Bearer must not hide it.
+
+    This middleware runs outside the service cookie rewrite, so live-room
+    checks have to read the cookie themselves or a reloaded page is 401.
+    """
+    from aoep_shared.session_cookie import COOKIE_NAME
+
+    cookie = (request.cookies.get(COOKIE_NAME) or "").strip()
+    if cookie:
+        return f"Bearer {cookie}"
+    return request.headers.get("authorization", "")
+
+
 @app.middleware("http")
 async def _remember_request_authorization(request: Request, call_next):
-    token = _request_authorization.set(request.headers.get("authorization", ""))
+    token = _request_authorization.set(_request_bearer(request))
     try:
         return await call_next(request)
     finally:
@@ -86,7 +100,7 @@ async def _fail_closed_live_room_identity(request: Request, call_next):
     if path.startswith("/api/live-rooms/") and path not in _LIVE_ROOM_PATHS_WITH_OWN_GATE:
         room_id = path[len("/api/live-rooms/"):].split("/", 1)[0]
         try:
-            _require_live_room_gate(room_id, request.headers.get("authorization", ""))
+            _require_live_room_gate(room_id, _request_bearer(request))
         except HTTPException as exc:
             from fastapi.responses import JSONResponse
 

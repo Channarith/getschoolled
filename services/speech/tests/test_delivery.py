@@ -52,7 +52,11 @@ def test_delivery_plan_api():
     assert plans["s2"]["tts_engine"] == "cloud-tts-fallback"
 
 
-def test_translate_validates_pair_then_degrades_offline():
+def test_translate_validates_pair_then_degrades_offline(monkeypatch):
+    monkeypatch.setattr(
+        "aoep_shared.course_translation_ondemand.grok_translate",
+        lambda *args, **kwargs: None,
+    )
     bad = client.post("/translate", json={"text": "hi", "source": "en", "target": "zz"})
     assert bad.status_code == 422
     # Regional tags the apps send are accepted, not 422.
@@ -67,6 +71,22 @@ def test_translate_validates_pair_then_degrades_offline():
     assert plain.json()["degraded"] is True
     assert plain.json()["text"] == "The Nile flooded each year."
     assert plain.json()["engine"] == "passthrough"
+
+
+def test_translate_uses_grok_for_lesson_text_when_nllb_is_offline(monkeypatch):
+    monkeypatch.setattr(
+        "aoep_shared.course_translation_ondemand.grok_translate",
+        lambda text, source, target: "El álgebra lineal estudia vectores.",
+    )
+    r = client.post(
+        "/translate",
+        json={"text": "Linear algebra studies vectors.", "source": "en", "target": "es"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["engine"] == "grok"
+    assert body["degraded"] is False
+    assert body["text"] == "El álgebra lineal estudia vectores."
 
 
 def test_invalid_lesson_language_422():

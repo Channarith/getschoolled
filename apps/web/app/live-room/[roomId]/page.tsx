@@ -6,6 +6,7 @@ import {
   getLiveRoom,
   getLiveGiftCatalog,
   getMe,
+  translateText,
   getToken,
   isAdminUnlocked,
   getLearningExperience,
@@ -1079,9 +1080,54 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
     if (!room?.whiteboard_strokes) return;
     setWhiteboardStrokes(room.whiteboard_strokes);
   }, [room]);
-  // Language for narration + voice capture: the learner's profile/device
-  // language, falling back to the app locale.
-  const narrationLocale = me?.language || locale;
+  // The voice menu sets the app language. A participant record from join can
+  // still say English after that pick, so the menu wins.
+  const narrationLocale = locale || me?.language || "en";
+  const [localizedLesson, setLocalizedLesson] = useState<{
+    index: number;
+    title: string;
+    body: string;
+    narration: string;
+  } | null>(null);
+  useEffect(() => {
+    const slide = room?.slide;
+    if (!slide) {
+      setLocalizedLesson(null);
+      return;
+    }
+    const source = (slide.storyboard_source_language || "en").split(/[-_]/)[0].toLowerCase();
+    const target = (narrationLocale || "en").split(/[-_]/)[0].toLowerCase();
+    if (!target || target === source) {
+      setLocalizedLesson({
+        index: slide.index,
+        title: slide.title,
+        body: slide.body,
+        narration: slide.narration,
+      });
+      return;
+    }
+    let alive = true;
+    void Promise.all([slide.title, slide.body, slide.narration].map(async (text) => {
+      if (!text?.trim()) return text || "";
+      try {
+        const translated = await translateText(text, source, target);
+        return translated.text || text;
+      } catch {
+        return text;
+      }
+    })).then(([title, body, narration]) => {
+      if (!alive) return;
+      setLocalizedLesson({ index: slide.index, title, body, narration });
+    });
+    return () => { alive = false; };
+  }, [
+    room?.slide?.index,
+    room?.slide?.title,
+    room?.slide?.body,
+    room?.slide?.narration,
+    room?.slide?.storyboard_source_language,
+    narrationLocale,
+  ]);
 
   // Hard mutex: learners join with a no-publish token. When the host/AI grants
   // the floor (me.can_publish flips), re-fetch a fresh token that permits
@@ -2061,33 +2107,8 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       const next = await liveRoomStartPresentation(roomId, moderatorKey);
       setRoom(next);
       lastRoomSigRef.current = JSON.stringify(next);
-      // Narrate the current slide immediately (don't wait for the effect).
-      const s = next.slide;
-      const text = `${s?.title ? s.title + ". " : ""}${(s?.body || s?.narration || "").trim()}`.trim();
-      if (text && next.presenting && s) {
-        spokenSlideRef.current = s.index;
-        cancelSpeech();
-        void buildNarrationSpeakOptions(narrationLocale).then((base) => {
-          // Session may have ended while voice options were loading.
-          if (leftVoluntarily.current || roomRef.current?.status === "ended") return;
-          speakNaturally(text, {
-            ...base,
-            onend: () => {
-              const r = roomRef.current;
-              if (
-                canModerate &&
-                Boolean(r?.presenting) &&
-                r?.status !== "ended" &&
-                spokenSlideRef.current === s.index &&
-                !r?.floor_participant_id &&
-                !(r?.speaking_queue?.some((e) => e.status === "waiting"))
-              ) {
-                void liveRoomAdvance(roomId, moderatorKey).then((adv) => setRoom(adv)).catch(() => undefined);
-              }
-            },
-          });
-        });
-      }
+      // Let the slide effect speak after the lesson text is in the selected language.
+      spokenSlideRef.current = null;
     } catch (e) {
       setError(friendlyError(e, "Could not start the class"));
     } finally {
@@ -2163,12 +2184,19 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       if (!classLive) spokenSlideRef.current = null;
       return;
     }
+    const sourceLang = (room?.slide?.storyboard_source_language || "en").split(/[-_]/)[0].toLowerCase();
+    const targetLang = (narrationLocale || "en").split(/[-_]/)[0].toLowerCase();
+    const slideInLanguage = localizedLesson?.index === slideIdx ? localizedLesson : null;
+    if (targetLang !== sourceLang && !slideInLanguage) return;
     if (spokenSlideRef.current === slideIdx) return;
     spokenSlideRef.current = slideIdx;
     // Narrate the full slide body (a substantive mini-lecture), not just the
     // terse one-line script — so the class actually teaches and runs for its
     // natural length. The server paces auto-advance to this narration.
-    const text = `${slideTitle ? slideTitle + ". " : ""}${(slideBody || slideNarration || "").trim()}`.trim();
+    const spokenTitle = slideInLanguage?.title || slideTitle;
+    const spokenBody = slideInLanguage?.body || slideBody;
+    const spokenNarration = slideInLanguage?.narration || slideNarration;
+    const text = `${spokenTitle ? spokenTitle + ". " : ""}${(spokenBody || spokenNarration || "").trim()}`.trim();
     if (text) {
       cancelSpeech();  // stop the previous slide's narration before the new one
       const spokenFor = slideIdx;
@@ -2236,6 +2264,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       }
     };
   }, [aiAudioOn, aiAudioUnlocked, classLive, slideIdx, slideTitle, slideNarration, slideBody, narrationLocale,
+      localizedLesson, room?.slide?.storyboard_source_language,
       canModerate, moderatorKey, roomId, paused, me?.id, startListening, stopListening]);
 
   // Sala's streamed answer (from the room WebSocket host_delta frames):
@@ -3302,7 +3331,12 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
                     title: humanTaught ? `Welcome to ${room.title}` : "Welcome to Transparent AI",
                     body: room.welcome_message,
                     narration: room.welcome_message,
-                  } : room?.slide}
+                  } : (room?.slide && localizedLesson?.index === room.slide.index ? {
+                    ...room.slide,
+                    title: localizedLesson.title,
+                    body: localizedLesson.body,
+                    narration: localizedLesson.narration,
+                  } : room?.slide)}
                   audioMuted={locallyMutedIds.has(host.id) || !aiAudioOn}
                   onToggleAudio={toggleHostAudio}
                   onContainerRef={(el) => { hostTileRef.current = el; }}

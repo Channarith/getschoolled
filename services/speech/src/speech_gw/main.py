@@ -445,6 +445,14 @@ def translate(req: TranslateRequest) -> dict:
             "source": source, "target": target, "text": phrase,
             "engine": "phrasebook", "degraded": False,
         }
+    from aoep_shared.course_translation_ondemand import grok_translate
+
+    grok = grok_translate(req.text, source, target)
+    if grok and grok.strip() and grok.strip() != (req.text or "").strip():
+        return {
+            "source": source, "target": target, "text": grok.strip(),
+            "engine": "grok", "degraded": False,
+        }
     return {
         "source": source, "target": target, "text": req.text,
         "engine": "passthrough", "degraded": True,
