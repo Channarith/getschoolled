@@ -14,6 +14,13 @@ const CLONES = [
   { id: "stock-f-young-warm", primary_lang: "en", active: true, default: true },
 ];
 
+test("a company voice with no clip asks for the same-gender catalog voice, not an empty id", () => {
+  assert.equal(catalogVoiceForLanguage("en", "_", false), "en_us_f");
+  assert.equal(catalogVoiceForLanguage("en", "_", true), "en_us_m");
+  assert.equal(catalogVoiceForLanguage("km", "_", true), "km_kh_m");
+  assert.equal(catalogVoiceForLanguage("yue", "_", false), "zh_hk_f");
+});
+
 test("voice ids from the catalog and from Microsoft give their locale", () => {
   assert.equal(localeFromVoiceId("en-GB-SoniaNeural"), "en-GB");
   assert.equal(localeFromVoiceId("zh-HK-HiuMaanNeural"), "zh-HK");

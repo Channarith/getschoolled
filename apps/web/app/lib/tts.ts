@@ -47,6 +47,15 @@ export function narrationVoiceId(
   return catalogVoiceForLanguage(locale || "en", saved, (gender || "").toLowerCase() === "male");
 }
 
+/**
+ * Catalog voice for a company-voice line that has no clip. An empty saved id
+ * would make the speech service play the prerendered Salane recording.
+ */
+export function fallbackCatalogVoice(locale: string | undefined, gender: string | undefined): string {
+  if (gender !== "male" && gender !== "female") return "";
+  return catalogVoiceForLanguage(locale || "en", "_", gender === "male");
+}
+
 /** On-device voice tag. A saved accent is used only when it is the lesson language. */
 export function narrationDeviceLang(locale: string | undefined, voiceLocale: string | undefined): string {
   const spoken = localeToBcp47(locale || "en");
@@ -166,8 +175,14 @@ export type SpeakOptions = {
   persona?: string;
   // The chosen voice's gender ("female"/"male") — biases on-device voice pick.
   voiceGender?: string;
+  /** Catalog voice id to send when a company voice has no clip for this line. */
+  catalogVoice?: string;
   onend?: () => void;
 };
+
+function requestVoice(opts: SpeakOptions): string {
+  return opts.catalogVoice || narrationVoiceId(opts.locale, opts.voiceGender, _serverVoiceId);
+}
 
 // Approximate an instructor personality with on-device prosody multipliers, so
 // picking "child"/"strict"/"energetic"/… audibly changes the browser voice.
@@ -338,7 +353,7 @@ async function playServerAudio(
         text,
         language: spokenLanguageCode(opts.locale),
         voice_style: opts.voiceStyle ?? "standard",
-        voice: narrationVoiceId(opts.locale, opts.voiceGender, _serverVoiceId),
+        voice: requestVoice(opts),
         instructor: _serverInstructor,
         ...(_serverTone ? { tone: _serverTone } : {}),
       }),
@@ -396,7 +411,7 @@ async function _fetchServerAudio(text: string, opts: SpeakOptions): Promise<HTML
         text,
         language: spokenLanguageCode(opts.locale),
         voice_style: opts.voiceStyle ?? "standard",
-        voice: narrationVoiceId(opts.locale, opts.voiceGender, _serverVoiceId),
+        voice: requestVoice(opts),
         instructor: _serverInstructor,
         ...(_serverTone ? { tone: _serverTone } : {}),
       }),
@@ -512,7 +527,15 @@ export function speakNaturally(text: string, opts: SpeakOptions): void {
     if (finished || _epoch !== myEpoch) return;
     if (voice === DEFAULT_VOICE_ID) { void defaultVoice(); return; }
     // A missing clip still speaks as that person: the stored edge gender (often female, the Salane default) must not win.
-    const fallback = () => { void selectedCloneGender().then((g) => { if (g) opts.voiceGender = g; void defaultVoice(); }, () => { void defaultVoice(); }); };
+    const fallback = () => {
+      void selectedCloneGender().then((g) => {
+        if (g) {
+          opts.voiceGender = g;
+          opts.catalogVoice = fallbackCatalogVoice(opts.locale, g);
+        }
+        void defaultVoice();
+      }, () => { void defaultVoice(); });
+    };
     cloneClipUrl(opts.locale, text, voice).then((url) => {
       if (finished || _epoch !== myEpoch) return;
       if (!url) { fallback(); return; }

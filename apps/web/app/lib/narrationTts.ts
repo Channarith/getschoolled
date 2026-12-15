@@ -3,8 +3,9 @@
 // Settings / Drive voice pickers everywhere.
 
 import { getTtsVoices, listStudents, SPEECH_URL, type StudentProfile, type VoiceGroup } from "./api";
+import { DEFAULT_VOICE_ID, resolveSelectedVoice, selectedCloneGender } from "./cloneVoice";
 import {
-  configureServerTts, setServerInstructor, setServerTone, setServerVoice, type SpeakOptions,
+  configureServerTts, fallbackCatalogVoice, setServerInstructor, setServerTone, setServerVoice, type SpeakOptions,
 } from "./tts";
 import { getTone } from "./voiceTone";
 import { getVoicePrefs, type VoiceGenderPref, type VoicePrefs } from "./voicePrefs";
@@ -45,7 +46,7 @@ export function accentFromPrefs(
 
 export type NarrationSpeakBase = Pick<
   SpeakOptions,
-  "locale" | "voiceStyle" | "voiceLocale" | "voiceGender" | "persona"
+  "locale" | "voiceStyle" | "voiceLocale" | "voiceGender" | "persona" | "catalogVoice"
 >;
 
 /** Build speak options from saved voice/instructor prefs (+ optional student). */
@@ -56,14 +57,25 @@ export async function buildNarrationSpeakOptions(
   const prefs = getVoicePrefs();
   applyVoicePrefsToTts(prefs);
   const groups = await loadVoiceCatalog();
-  const { voiceLocale, voiceGender } = accentFromPrefs(prefs, groups);
+  const accent = accentFromPrefs(prefs, groups);
+  let voiceGender = accent.voiceGender;
+  let catalogVoice: string | undefined;
+  const cloneId = await resolveSelectedVoice();
+  if (cloneId && cloneId !== DEFAULT_VOICE_ID) {
+    const g = await selectedCloneGender();
+    if (g) {
+      voiceGender = g;
+      catalogVoice = fallbackCatalogVoice(locale, g) || undefined;
+    }
+  }
   const voiceStyle = resolveEffectiveVoiceStyle(prefs.instructorId, student);
   return {
     locale,
     voiceStyle,
-    voiceLocale: voiceLocale || undefined,
+    voiceLocale: accent.voiceLocale || undefined,
     voiceGender: voiceGender || undefined,
     persona: prefs.instructorId || undefined,
+    catalogVoice,
   };
 }
 

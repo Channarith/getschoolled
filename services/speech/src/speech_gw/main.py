@@ -254,7 +254,12 @@ def _render_tts(text: str, *, language: str, voice_style: str,
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"invalid cosyvoice_url: {exc}")
 
-    if cosyvoice_ready:
+    # CosyVoice is Salane. A named catalog voice (the accent the visitor picked,
+    # or the same-gender voice standing in for Channarith or Wei) keeps that voice.
+    salane_engine = cosyvoice_ready and (
+        not (voice or "").strip() or bool(chosen and (chosen.cosyvoice_speaker or "").strip())
+    )
+    if salane_engine:
         try:
             audio, ctype = cosyvoice_tts.synthesize(
                 text, base_url=cfg.cosyvoice_url, language=speak_lang,

@@ -155,6 +155,34 @@ def test_tts_prefers_cosyvoice_when_configured(monkeypatch):
     assert captured.get("instruct", "").strip()
 
 
+def test_tts_named_voice_skips_salane_cosyvoice(monkeypatch):
+    """A picked catalog voice must not be replaced by Salane's CosyVoice."""
+    from aoep_shared import cosyvoice_tts, elevenlabs_tts
+    from aoep_shared.meeting import natural_tts
+
+    monkeypatch.setattr(cosyvoice_tts, "cosyvoice_configured", lambda *a, **k: True)
+    monkeypatch.setattr(elevenlabs_tts, "elevenlabs_configured", lambda *a, **k: False)
+    called = {"cosy": 0, "voice": ""}
+
+    def fake_cosy(text, **kw):
+        called["cosy"] += 1
+        return b"RIFF" + b"C" * 5000, "audio/wav"
+
+    def fake_neural(text, out_path, *, language="en", voice="", rate="+0%", pitch="+0Hz", **extra):
+        called["voice"] = voice
+        from pathlib import Path
+        Path(out_path).write_bytes(b"\xff\xfb" + b"Z" * 4000)
+        return True
+
+    monkeypatch.setattr(cosyvoice_tts, "synthesize", fake_cosy)
+    monkeypatch.setattr(natural_tts, "synthesize_neural", fake_neural)
+    r = client.post("/tts", json={"text": "Welcome to the lesson", "language": "en", "voice": "en_us_f"})
+    assert r.status_code == 200
+    assert r.headers["x-tts-engine"] == "edge-tts"
+    assert called["cosy"] == 0
+    assert called["voice"] == "en-US-AriaNeural"
+
+
 def test_tts_status_reports_cosyvoice(monkeypatch):
     from aoep_shared import cosyvoice_tts
 
