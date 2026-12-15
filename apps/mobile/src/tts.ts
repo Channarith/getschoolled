@@ -48,6 +48,12 @@ export function narrationVoiceId(
   return catalogVoiceForLanguage(locale || "en", saved, (gender || "").toLowerCase() === "male");
 }
 
+/** Catalog voice for a company-voice line that has no clip. An empty id would play Salane. */
+export function fallbackCatalogVoice(locale: string | undefined, gender: string | undefined): string {
+  if (gender !== "male" && gender !== "female") return "";
+  return catalogVoiceForLanguage(locale || "en", "_", gender === "male");
+}
+
 /** On-device voice tag. A saved accent is used only when it is the lesson language. */
 export function narrationDeviceLang(locale: string | undefined, voiceLocale: string | undefined): string {
   const spoken = localeToBcp47(locale || "en");
@@ -200,6 +206,8 @@ export type SpeakOptions = {
   voiceLocale?: string;
   // The chosen voice's gender ("female"/"male") — biases on-device voice pick.
   voiceGender?: string;
+  /** Catalog voice id when a company voice has no clip for this line. */
+  catalogVoice?: string;
   // The chosen instructor personality id — approximated with prosody on-device.
   persona?: string;
   onDone?: () => void;
@@ -278,7 +286,7 @@ async function playServerAudio(text: string, opts: SpeakOptions, myEpoch: number
   if (encodeURIComponent(text).length > MAX_SERVER_TTS_CHARS) return false;
   const lang = spokenLanguageCode(opts.locale);
   const style = opts.voiceStyle ?? "standard";
-  const voice = narrationVoiceId(opts.locale, opts.voiceGender, _serverVoiceId);
+  const voice = opts.catalogVoice || narrationVoiceId(opts.locale, opts.voiceGender, _serverVoiceId);
   const uri = `${_speechBaseUrl}/tts?text=${encodeURIComponent(text)}`
     + `&language=${encodeURIComponent(lang)}&voice_style=${encodeURIComponent(style)}`
     + (voice ? `&voice=${encodeURIComponent(voice)}` : "")
@@ -373,7 +381,7 @@ export function speakNatural(text: string, opts: SpeakOptions): void {
     if (cloneUrl && await playUri(cloneUrl, opts, myEpoch)) return;
     // No clip for this line (company voices only run on the GPU box): keep the picked voice's gender and language rather than the settings default.
     const cloneGender = await selectedCloneGender().catch(() => "" as const);
-    if (cloneGender) opts = { ...opts, voiceGender: cloneGender };
+    if (cloneGender) opts = { ...opts, voiceGender: cloneGender, catalogVoice: fallbackCatalogVoice(opts.locale, cloneGender) };
     if (_speechEpoch !== myEpoch) return;
     if (await serverTtsAvailable()) {
       if (_speechEpoch !== myEpoch) return;

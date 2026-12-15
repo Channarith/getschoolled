@@ -78,6 +78,7 @@ import CourseStoryboardPlayer from "../components/CourseStoryboardPlayer";
 import ModalityMixScore, { modalityLabel } from "../components/ModalityMixScore";
 import VideoAdBreak from "../components/VideoAdBreak";
 import { useCourseAds, effectiveAdTier } from "../lib/useCourseAds";
+import { DEFAULT_VOICE_ID, companyVoiceName, getSelectedVoice, loadCloneVoices } from "../lib/cloneVoice";
 import { buildNarrationSpeakOptions } from "../lib/narrationTts";
 import { cancelSpeech, localeToBcp47, speakNaturally, synthChunk } from "../lib/tts";
 import { SpeechChunker, StreamingVoice } from "../lib/voicePipeline";
@@ -272,7 +273,14 @@ export default function ClassPage() {
       });
       if (token.engine === "salane" || token.display_name === "Salane Voice") {
         setXaiVoiceLive(true);
-        setXaiVoiceHint("Sala is using Salane Voice.");
+        const picked = getSelectedVoice();
+        if (picked && picked !== DEFAULT_VOICE_ID) {
+          const voices = await loadCloneVoices();
+          const clone = voices.find((v) => v.id === picked);
+          setXaiVoiceHint(`Sala is using ${companyVoiceName(picked, clone?.label || picked)}.`);
+        } else {
+          setXaiVoiceHint("Sala is using Salane Voice.");
+        }
         const line = slideText || lessonTitle;
         if (line) speak(line);
         return;
