@@ -53,6 +53,8 @@ export default function EnrollmentForm() {
   const [people, setPeople] = useState<Person[] | null>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
+  const savedId = useRef("");
+  const savedLines = useRef<Set<string>>(new Set());
   const lines = readingsFor(lang);
   const recorded = lines.filter((line) => takes[line.id]).length;
 
@@ -99,6 +101,8 @@ export default function EnrollmentForm() {
     }
     setStatus("");
     setTakes({});
+    savedId.current = "";
+    savedLines.current = new Set();
     setPhase("readings");
   }
 
@@ -134,28 +138,45 @@ export default function EnrollmentForm() {
     setBusy(true);
     setStatus("");
     try {
-      const payloadTakes = [];
-      for (const line of lines) {
+      let savedName = name.trim();
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (savedLines.current.has(line.id)) continue;
         const blob = takes[line.id];
-        payloadTakes.push({ id: line.id, text: line.text, audio_b64: await fileToB64(blob) });
-      }
-      const response = await consentFetch("/pvt/voice-consent", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name, signature, role, language: lang,
-          agreements: AGREEMENTS.map(([id]) => id).filter((id) => agreed[id]),
-          content_type: Object.values(takes)[0]?.type || "audio/webm",
-          takes: payloadTakes,
-        }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setStatus(typeof body.detail === "string" ? body.detail : "The recordings were not saved.");
-        return;
+        if (!blob) {
+          setStatus("Record every line, then save.");
+          return;
+        }
+        setStatus(`Saving line ${index + 1} of ${lines.length}.`);
+        const audio_b64 = await fileToB64(blob);
+        const one = { id: line.id, text: line.text, audio_b64 };
+        const response = savedId.current
+          ? await consentFetch(`/pvt/voice-consent/${savedId.current}/takes`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ...one, content_type: blob.type || "audio/webm" }),
+          })
+          : await consentFetch("/pvt/voice-consent", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              name, signature, role, language: lang,
+              agreements: AGREEMENTS.map(([id]) => id).filter((id) => agreed[id]),
+              content_type: blob.type || "audio/webm",
+              takes: [one],
+            }),
+          });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setStatus(typeof body.detail === "string" ? body.detail : `The recordings were not saved (${response.status}).`);
+          return;
+        }
+        savedId.current = String(body.id || savedId.current);
+        savedName = String(body.name || savedName);
+        savedLines.current.add(line.id);
       }
       setPhase("done");
-      setStatus(`${body.name} is saved. An admin can listen to each line and decide whether this voice joins the website.`);
+      setStatus(`${savedName} is saved. An admin can listen to each line and decide whether this voice joins the website.`);
       if (admin) void loadPeople();
     } finally {
       setBusy(false);
