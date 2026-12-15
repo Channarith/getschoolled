@@ -19,9 +19,10 @@ export const LOCALES = [
   "es", "fr", "de", "it", "pt", "ru", "ar", "hi", "zh", "ja", "ko", "vi", "km",
   // Supported, UI rolling out (13) - English fallback for untranslated keys:
   "nl", "pl", "uk", "tr", "he", "bn", "ur", "fa", "th", "id", "sw", "el", "cs",
-  // Spoken variant. Not one of the 27 content languages. Cantonese UI copy is
-  // written for the screens; any missing key uses Mandarin, then English.
-  "yue",
+  // Spoken and course languages beyond the 27. Cantonese UI copy is written for
+  // the screens; any missing key uses Mandarin, then English. Tagalog inherits
+  // English until its screens are translated.
+  "yue", "tl",
 ] as const;
 export type Locale = (typeof LOCALES)[number];
 
@@ -62,6 +63,7 @@ export const LANGUAGE_LIST: LanguageEntry[] = [
   { code: "fa", native: "فارسی", flag: "🇮🇷", tier: "fallback", rtl: true },
   { code: "yue", native: "粵語", flag: "🇭🇰", tier: "full" },
   { code: "th", native: "ไทย", flag: "🇹🇭", tier: "fallback" },
+  { code: "tl", native: "Tagalog", flag: "🇵🇭", tier: "fallback" },
   { code: "id", native: "Bahasa Indonesia", flag: "🇮🇩", tier: "fallback" },
   { code: "sw", native: "Kiswahili", flag: "🇰🇪", tier: "fallback" },
   { code: "el", native: "Ελληνικά", flag: "🇬🇷", tier: "fallback" },

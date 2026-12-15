@@ -10,7 +10,7 @@ import { LANGUAGES, useT, type LocaleCode } from "../i18n";
 import { applyVoicePrefsToTts, loadVoiceCatalog, voicePrefsFromSettings } from "../narrationTts";
 import { getSettings, setSettings } from "../storage";
 import { theme } from "../theme";
-import { AUTO_PREFIX, CUSTOM_PREFIX, buildVoiceGroups, filterVoiceGroups, flattenVoiceGroups, selectedVoiceKey } from "../voicePicker";
+import { AUTO_PREFIX, CUSTOM_PREFIX, buildVoiceGroups, filterVoiceGroups, flattenVoiceGroups, parseCloneOption, selectedVoiceKey } from "../voicePicker";
 import { languageForGroup, languageForVoice, type VoiceChoice } from "../voiceLanguage";
 import { loadVoiceAgentChoice, saveVoiceAgentChoice, subscribeVoiceAgent, type VoiceAgentChoice } from "../voiceAgentPref";
 import DropdownListSelector from "./DropdownListSelector";
@@ -90,10 +90,16 @@ export default function VoicePicker() {
     setOpen(false);
     setQuery("");
     if (key.startsWith(CUSTOM_PREFIX)) {
-      const id = key.slice(CUSTOM_PREFIX.length);
+      const parsed = parseCloneOption(key);
+      const id = parsed.id;
       setCustomChoice(id);
       await setSelectedVoice(id);   // same stored choice as the demo narrator
-      followLanguage({ type: "clone", id });
+      if (parsed.lang) {
+        const next = languageForGroup(parsed.lang, locale, LOCALES);
+        if (next && next !== locale) setLocale(next as LocaleCode);
+      } else {
+        followLanguage({ type: "clone", id });
+      }
       return;
     }
     if (key.startsWith(AUTO_PREFIX)) {

@@ -110,18 +110,26 @@
     if (!voice || !String(text || "").trim()) return Promise.resolve(null);
     return activeVoices().then(function (voices) {
       // Consent withdrawn => no longer listed => no clip.
-      if (!voices.some(function (v) { return v.id === voice; })) return null;
-      return loadIndex(voice).then(function (index) {
-        if (!index) return null;
-        var l = String(lang || "en").split(/[-_]/)[0].toLowerCase();
-        var h = clipHash(l, text);
-        if (index.clips && index.clips[l] && index.clips[l].indexOf(h) >= 0) {
-          return assetsBase() + "/" + encodeURIComponent(voice) + "/" + l + "/" + h + "." + (index.ext || "mp3");
+      var l = String(lang || "en").split(/[-_]/)[0].toLowerCase();
+      var h = clipHash(l, text);
+      // English clips for Wei were published under wei-miao. The picker stores one id, wei.
+      var ids = [voice].concat(voice === "wei" ? ["wei-miao"] : []);
+      function tryId(i) {
+        if (i >= ids.length) {
+          window.__cloneVoiceMisses = window.__cloneVoiceMisses || [];
+          window.__cloneVoiceMisses.push({ demo: "miss", lang: l, text: String(text) });
+          return null;
         }
-        window.__cloneVoiceMisses = window.__cloneVoiceMisses || [];
-        window.__cloneVoiceMisses.push({ demo: "miss", lang: l, text: String(text) });
-        return null;
-      });
+        var id = ids[i];
+        if (!voices.some(function (v) { return v.id === id; })) return tryId(i + 1);
+        return loadIndex(id).then(function (index) {
+          if (index && index.clips && index.clips[l] && index.clips[l].indexOf(h) >= 0) {
+            return assetsBase() + "/" + encodeURIComponent(id) + "/" + l + "/" + h + "." + (index.ext || "mp3");
+          }
+          return tryId(i + 1);
+        });
+      }
+      return tryId(0);
     });
   }
 

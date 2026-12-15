@@ -59,16 +59,23 @@ const CLONES = [
 test("voices are grouped by the language they speak, and English opens with Sage", () => {
   const groups = buildVoiceOptions({ groups: CATALOG, clones: CLONES, salaneLabel: "Salane Voice (Sage)", hasDefault: true });
   assert.equal(groups[0].key, "en");
-  assert.deepEqual(groups.map((g) => g.key).sort(), ["en", "es", "km", "yue", "zh"]);
+  for (const key of ["en", "es", "fr", "de", "nl", "ja", "km", "yue", "zh", "tl"]) {
+    assert.ok(groups.some((g) => g.key === key), key);
+  }
   const en = groups[0].options;
   assert.equal(en[0].value, `${AUTO_PREFIX}en`);
   assert.match(en[0].label, /^Sage · /);
   assert.ok(en.some((o) => o.value === `${CUSTOM_PREFIX}channarith` && /Channarith · /.test(o.label)));
+  assert.ok(en.some((o) => o.value === `${CUSTOM_PREFIX}wei@en` && /^Wei · /.test(o.label)));
+  assert.ok(!en.some((o) => /Wei Miao/.test(o.label)));
   assert.ok(!en.some((o) => o.value === `${CUSTOM_PREFIX}stock-f-young-warm`), "Sage is the English group's first entry, not a second copy");
   const yue = groups.find((g) => g.key === "yue");
-  assert.deepEqual(yue.options.map((o) => o.value), [`${CUSTOM_PREFIX}wei`, "zh-HK-HiuMaanNeural"], "Cantonese voices, with no language-only row");
+  assert.deepEqual(yue.options.map((o) => o.value), [`${CUSTOM_PREFIX}wei`, "zh-HK-HiuMaanNeural", `${CUSTOM_PREFIX}channarith@yue`], "Cantonese voices, with no language-only row");
   assert.ok(groups.find((g) => g.key === "km").options.some((o) => o.value === `${CUSTOM_PREFIX}channarith@km`), "Channarith is also listed for Khmer");
   assert.ok(groups.find((g) => g.key === "zh").options.some((o) => o.value === `${CUSTOM_PREFIX}wei@zh`), "Wei is also listed for Chinese");
+  assert.ok(groups.find((g) => g.key === "es").options.some((o) => o.value === `${CUSTOM_PREFIX}channarith@es`));
+  assert.ok(groups.find((g) => g.key === "es").options.some((o) => o.value === `${CUSTOM_PREFIX}wei@es`));
+  assert.ok(groups.find((g) => g.key === "tl").options.some((o) => o.value === `${CUSTOM_PREFIX}wei@tl`));
   assert.ok(!groups.find((g) => g.key === "zh").options.some((o) => o.value === "zh-HK-HiuMaanNeural"));
   assert.match(groups.find((g) => g.key === "es").options[0].label, /Dalia \(F\) · /);
   assert.equal(groups.find((g) => g.key === "km").label, "ខ្មែរ", "headers use the language's own name");
@@ -103,12 +110,15 @@ test("the select shows the picked voice, else the first voice of that language, 
   assert.equal(v({ locale: "es" }), "es-MX-DaliaNeural");
   assert.equal(v({ locale: "en-GB" }), `${AUTO_PREFIX}en`);
   assert.equal(v({ locale: "yue" }), `${CUSTOM_PREFIX}wei`);
-  assert.equal(v({ locale: "th" }), `${AUTO_PREFIX}en`, "a language with no voice shows Sage");
+  assert.equal(v({ locale: "xx" }), `${AUTO_PREFIX}en`, "a language with no voice shows Sage");
   assert.equal(v({ savedVoiceId: "km-KH-SreymomNeural" }), "km-KH-SreymomNeural");
-  assert.equal(v({ cloneId: "wei", cloneListed: true, savedVoiceId: "km-KH-SreymomNeural" }), `${CUSTOM_PREFIX}wei`);
+  assert.equal(v({ cloneId: "wei", cloneListed: true, savedVoiceId: "km-KH-SreymomNeural" }), `${CUSTOM_PREFIX}wei@en`);
   assert.equal(v({ cloneId: "channarith", cloneListed: true, locale: "km" }), `${CUSTOM_PREFIX}channarith@km`);
   assert.equal(v({ cloneId: "wei", cloneListed: true, locale: "zh" }), `${CUSTOM_PREFIX}wei@zh`);
   assert.equal(v({ cloneId: "wei", cloneListed: true, locale: "yue" }), `${CUSTOM_PREFIX}wei`);
+  assert.equal(v({ cloneId: "wei", cloneListed: true, locale: "es" }), `${CUSTOM_PREFIX}wei@es`);
+  assert.equal(v({ cloneId: "channarith", cloneListed: true, locale: "fr" }), `${CUSTOM_PREFIX}channarith@fr`);
+  assert.equal(v({ cloneId: "wei-miao", cloneListed: true, locale: "en" }), `${CUSTOM_PREFIX}wei@en`);
   assert.equal(v({ cloneId: "wei", cloneListed: false }), `${AUTO_PREFIX}en`, "a withdrawn voice falls back to Sage");
 });
 

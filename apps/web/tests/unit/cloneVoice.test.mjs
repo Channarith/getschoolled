@@ -37,6 +37,21 @@ test("an active voice resolves the pre-rendered clip by language and text hash",
   assert.equal(await cloneClipUrl("es", "Hello world", "channarith"), null);
 });
 
+test("Wei in English uses the clips published under wei-miao", async () => {
+  resetCloneVoiceCacheForTests();
+  const h = clipHash("en", "Hello world");
+  serve({
+    "/voice-assets/voices.json": { voices: [
+      { id: "wei", label: "Wei Miao (English)", ai_label: "x", active: true },
+      { id: "wei-miao", label: "Wei Miao (English)", ai_label: "x", active: true },
+    ] },
+    "/voice-assets/wei/index.json": { ext: "mp3", clips: { yue: ["abc"] } },
+    "/voice-assets/wei-miao/index.json": { ext: "mp3", clips: { en: [h] } },
+  });
+  assert.equal(await cloneClipUrl("en", "Hello world", "wei"), `/voice-assets/wei-miao/en/${h}.mp3`);
+  assert.equal(await cloneClipUrl("es", "Hello world", "wei"), null);
+});
+
 test("a revoked voice (inactive or unlisted) never resolves, even if clips exist", async () => {
   resetCloneVoiceCacheForTests();
   const h = clipHash("en", "Hello world");

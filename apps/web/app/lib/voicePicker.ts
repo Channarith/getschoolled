@@ -2,6 +2,12 @@
 // The voice is the ONE language control: voices are grouped by language, and picking one sets the app language (voiceLanguage.ts).
 import type { VoiceGroup } from "./api";
 
+/** The name in the voice menu. Wei Miao is shown as Wei. Kept here so this module stays free of other local imports. */
+function menuName(id: string, label: string): string {
+  if (id === "wei" || id === "wei-miao") return "Wei";
+  return label;
+}
+
 /** Voice name without the accent prefix, e.g. "New York — Guy (M)" -> "Guy (M)". */
 function voiceName(label: string): string {
   const parts = label.split("—");
@@ -77,18 +83,20 @@ export type PickerClone = {
 };
 
 /**
- * Languages a company voice is listed under, besides the one language buildVoiceOptions already uses.
- * Channarith was enrolled in English and is also offered for Khmer. Wei was enrolled in Cantonese and is
- * also offered for Chinese. The published voices.json can carry the same list; these stay so the site
- * shows them before that file is republished.
+ * Languages Channarith and Wei are offered in. Consent covers these two voices across the
+ * platform's languages, including Tagalog. The recorded language stays first so the
+ * unsuffixed option value (clone:channarith, clone:wei) keeps meaning that home language.
  */
-const ALSO_LANGS: Record<string, string[]> = {
-  channarith: ["km"],
-  wei: ["zh", "yue"],
-};
+export const COMPANY_VOICE_LANGS = [
+  "en", "zh", "es", "fr", "km", "yue", "nl", "de", "ja", "tl",
+  "it", "pt", "ru", "ar", "hi", "ko", "vi", "pl", "uk", "tr",
+  "he", "bn", "ur", "fa", "th", "id", "sw", "el", "cs",
+] as const;
+
+const COMPANY_VOICE_IDS = new Set(["channarith", "wei", "wei-miao"]);
 
 /** Group keys this voice appears in. The recorded language is first; later ones are the extra listings. */
-export function voiceListingLangs(c: PickerClone): string[] {
+export function voiceListingLangs(c: PickerClone, extra: readonly string[] = []): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const push = (lang: string) => {
@@ -98,7 +106,8 @@ export function voiceListingLangs(c: PickerClone): string[] {
     out.push(key);
   };
   push(c.primary_lang || "en");
-  for (const lang of [...(c.langs || []), ...(ALSO_LANGS[c.id] || [])]) push(lang);
+  const more = COMPANY_VOICE_IDS.has(c.id) ? [...COMPANY_VOICE_LANGS, ...(c.langs || []), ...extra] : [...(c.langs || []), ...extra];
+  for (const lang of more) push(lang);
   return out;
 }
 
@@ -161,10 +170,13 @@ export function buildVoiceOptions(input: {
     const g = group(groupKeyForVoice(v.locale || v.language));
     g.options.push({ value: v.id, label: withLanguage(voiceName(v.label), g.label), locale: v.locale });
   }
+  const catalogKeys = [...by.keys()];
+  const weiListed = clones.some((c) => c.id === "wei" && c.active !== false);
   for (const c of clones) {
     if (c.active === false || (c.default && hasDefault)) continue;   // Sage is the English group's first entry, not a second copy
-    const name = c.kind === "stock" ? (c.name || c.label) : c.label;
-    const langs = voiceListingLangs(c);
+    if (c.id === "wei-miao" && weiListed) continue;   // one Wei row; English clips still resolve through wei-miao
+    const name = c.kind === "stock" ? (c.name || c.label) : menuName(c.id, c.label);
+    const langs = voiceListingLangs(c, catalogKeys);
     const home = langs[0] || "en";
     for (const key of langs) {
       const g = group(key);
@@ -203,10 +215,13 @@ export function filterVoiceOptions(groups: VoiceOptionGroup[], query: string, ke
 export function selectedVoiceValue(input: { cloneId: string; cloneListed: boolean; savedVoiceId: string; locale: string; groups: VoiceOptionGroup[] }): string {
   const { cloneId, cloneListed, savedVoiceId, locale, groups } = input;
   if (cloneId && cloneListed) {
+    const listed = cloneId === "wei-miao" && groups.some((g) => g.options.some((o) => o.value === `${CUSTOM_PREFIX}wei` || o.value.startsWith(`${CUSTOM_PREFIX}wei@`)))
+      ? "wei"
+      : cloneId;
     const family = groupKeyForVoice(locale);
-    const suffixed = `${CUSTOM_PREFIX}${cloneId}@${family}`;
+    const suffixed = `${CUSTOM_PREFIX}${listed}@${family}`;
     if (groups.some((g) => g.options.some((o) => o.value === suffixed))) return suffixed;
-    return `${CUSTOM_PREFIX}${cloneId}`;
+    return `${CUSTOM_PREFIX}${listed}`;
   }
   if (savedVoiceId) return savedVoiceId;
   const match = groups.find((g) => g.key === groupKeyForVoice(locale));
