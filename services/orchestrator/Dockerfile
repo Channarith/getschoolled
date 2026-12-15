@@ -8,7 +8,8 @@ COPY packages/shared /app/packages/shared
 COPY VERSION /app/VERSION
 COPY services/orchestrator/requirements.txt /app/services/orchestrator/requirements.txt
 RUN pip install --no-cache-dir -e /app/packages/shared \
-    && pip install --no-cache-dir -r /app/services/orchestrator/requirements.txt
+    && pip install --no-cache-dir -r /app/services/orchestrator/requirements.txt \
+    && python -c 'import redis, pptx, pypdf'
 
 COPY services/orchestrator /app/services/orchestrator
 COPY sample-curriculum /app/sample-curriculum

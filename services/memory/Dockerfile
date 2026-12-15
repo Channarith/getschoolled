@@ -6,7 +6,8 @@ COPY packages/shared /app/packages/shared
 COPY VERSION /app/VERSION
 COPY services/memory/requirements.txt /app/services/memory/requirements.txt
 RUN pip install --no-cache-dir -e /app/packages/shared \
-    && pip install --no-cache-dir -r /app/services/memory/requirements.txt
+    && pip install --no-cache-dir -r /app/services/memory/requirements.txt \
+    && python -c 'import redis'
 COPY services/memory /app/services/memory
 COPY scripts/retention_purge.py /app/scripts/retention_purge.py
 ENV PYTHONPATH=/app/services/memory/src

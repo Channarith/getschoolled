@@ -5,8 +5,9 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY packages/shared /app/packages/shared
 COPY VERSION /app/VERSION
 COPY services/curriculum/requirements.txt /app/services/curriculum/requirements.txt
-RUN pip install --no-cache-dir -e /app/packages/shared \
-    && pip install --no-cache-dir -r /app/services/curriculum/requirements.txt
+RUN pip install --no-cache-dir -e '/app/packages/shared[object-store]' \
+    && pip install --no-cache-dir -r /app/services/curriculum/requirements.txt \
+    && python -c 'import boto3, botocore, redis, numpy, pypdf, bs4, requests, psycopg'
 COPY services/curriculum /app/services/curriculum
 COPY sample-curriculum /app/sample-curriculum
 # Pre-translated audio courses (interim: replace with a volume once the full batch is done).

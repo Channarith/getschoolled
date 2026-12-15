@@ -15,7 +15,8 @@ COPY subrepos/theodore_music_lab/pyproject.toml ./pyproject.toml
 COPY subrepos/theodore_music_lab/src ./src
 COPY subrepos/theodore_music_lab/data ./data
 COPY subrepos/theodore_music_lab/scripts ./scripts
-RUN pip install --no-cache-dir -e ".[voices]"
+RUN pip install --no-cache-dir -e ".[voices]" \
+    && python -c 'import edge_tts'
 
 # Voice cache lives here; mount a named volume over this path in production
 # so the pre-generated clips survive container rebuilds.

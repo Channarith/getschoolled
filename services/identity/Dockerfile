@@ -7,7 +7,7 @@ COPY VERSION /app/VERSION
 COPY services/identity/requirements.txt /app/services/identity/requirements.txt
 RUN pip install --no-cache-dir -e '/app/packages/shared[object-store]' \
     && pip install --no-cache-dir -r /app/services/identity/requirements.txt \
-    && python -c 'import boto3, botocore'
+    && python -c 'import boto3, botocore, redis, jwt, cryptography'
 COPY services/identity /app/services/identity
 # Machine translations the staff review page shows (interim: a volume later).
 COPY data/course_translations /app/course_translations

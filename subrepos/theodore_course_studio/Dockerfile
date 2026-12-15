@@ -25,7 +25,8 @@ COPY data/cert_machine /app/data/cert_machine
 ENV AOEP_CERT_MACHINE_DIR=/app/data/cert_machine
 # voices extra is edge-tts, so narration still speaks when the speech gateway
 # is down. The demo page falls back to the device voice only if that fails too.
-RUN pip install --no-cache-dir -e ".[voices]"
+RUN pip install --no-cache-dir -e ".[voices]" \
+    && python -c 'import edge_tts'
 
 EXPOSE 8040
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

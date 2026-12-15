@@ -17,7 +17,8 @@ COPY subrepos/theodore_audio_translation_lab/pyproject.toml /app/pyproject.toml
 COPY subrepos/theodore_audio_translation_lab/src /app/src
 # speech extra is edge-tts, so Theodore still speaks when the speech gateway
 # is down. The page falls back to the device voice only if that fails too.
-RUN pip install --no-cache-dir -e ".[speech]"
+RUN pip install --no-cache-dir -e ".[speech]" \
+    && python -c 'import edge_tts'
 
 EXPOSE 8041
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
