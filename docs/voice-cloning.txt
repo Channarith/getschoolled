@@ -205,3 +205,19 @@ Faster, resumable clone runs (v0.97.58)
   Lab:        python3 -m tts_bakeoff.lab --out OUT    rescans the folder by itself every 20 s while a run changes it (or press "Refresh clips"): no restart
               for new clips. The language picker shows voices and clips per language, and hides languages without clips behind "Show languages without clips yet".
 
+Enrollment recordings from salareen.com
+  Readings signed at www.salareen.com/pvt/enrollment are stored in the Vultr bucket under voice-consent/.
+  On the Spark, after those objects exist:
+    scripts/spark_enrollment_voice_train.sh
+        copies each consented reading into ~/voices (consent.json, the audio, and the words that were spoken)
+        and writes output/spark/enrollment-voices/<lang>/04_cosyvoice/train (wav.scp, text, utt2spk).
+        An existing company voice such as channarith is not replaced.
+    scripts/spark_enrollment_voice_train.sh --start
+        starts the voice job from those speakers. It runs only on the Spark, through scripts/run_voice_clone.sh,
+        so it takes the GPU lock and will not start a second copy of the same job.
+    LANGS=all scripts/spark_enrollment_voice_train.sh --start
+        has that voice speak every language the model supports. With LANGS unset, the job uses the languages
+        that were recorded.
+  A full fine-tune still needs about 10 minutes of clean speech per language. The recipe is there for that
+  step. This command does not start the Khmer CosyVoice-300M train and does not publish clips to the website.
+

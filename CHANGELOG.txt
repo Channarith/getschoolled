@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-14 - v0.97.103 - Enrollment recordings can start the Spark voice job. A consented reading is copied into the Spark voices folder with the words that were spoken, and scripts/spark_enrollment_voice_train.sh --start runs that voice under the GPU lock.
 - 2026-12-14 - v0.97.102 - Enrollment recordings are stored on Vultr. Each reading is kept with the words that were spoken, so it can be reviewed and used for training.
 - 2026-12-14 - v0.97.101 - A class follows the language you picked. Linear Algebra and the other sessions are spoken in that language with the gender of the voice you picked. Signing back in no longer fails the live room with 401.
 - 2026-12-14 - v0.97.100 - A started class speaks in the voice you picked. A line that already has that voice's recording plays it. A line that does not is spoken in the same gender and language.
