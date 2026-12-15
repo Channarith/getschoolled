@@ -8,7 +8,14 @@ from fastapi.testclient import TestClient
 
 from identity.main import app
 from identity.store import AccountStore
-from identity.voice_consent import MemoryStore, reset_rate_limit
+from identity.voice_consent import (
+    BucketStore,
+    MemoryStore,
+    UnconfiguredStore,
+    reset_rate_limit,
+    store_for_environment,
+    vultr_client_config,
+)
 
 client = TestClient(app)
 AUDIO = base64.b64encode(b"RIFF" + b"\x00" * 32).decode()
@@ -82,6 +89,62 @@ def test_each_reading_is_stored_and_an_admin_can_play_it():
     second = admin.get(f"/pvt/voice-consent/{item_id}/takes/en-2", headers=admin_headers)
     assert second.status_code == 200
     assert second.content.startswith(b"RIFF")
+
+
+def test_every_reading_and_its_transcript_are_written_to_the_bucket():
+    puts = {}
+
+    class Fake:
+        def put_object(self, **kwargs):
+            puts[kwargs["Key"]] = (kwargs["Body"], kwargs["ContentType"])
+
+    item = "11111111-1111-1111-1111-111111111111"
+    store = BucketStore(client=Fake(), bucket="salareen-prod")
+    store.save(
+        {
+            "id": item,
+            "name": "Ada",
+            "language": "km",
+            "content_type": "audio/webm",
+            "readings": [
+                {"id": "km-1", "text": "សួស្តី", "bytes": 3},
+                {"id": "km-2", "text": "អរគុណ", "bytes": 3},
+            ],
+        },
+        b"one",
+        {"km-1": b"one", "km-2": b"two"},
+    )
+    assert puts[f"voice-consent/{item}/takes/km-1"][0] == b"one"
+    assert puts[f"voice-consent/{item}/takes/km-2.webm"][0] == b"two"
+    transcript = puts[f"voice-consent/{item}/takes/km-1.txt"][0].decode("utf-8")
+    assert "language: km" in transcript and "សួស្តី" in transcript
+    assert puts[f"voice-consent/{item}/record.json"][1] == "application/json"
+
+
+def test_a_vultr_upload_does_not_send_the_default_checksum():
+    cfg = vultr_client_config()
+    assert cfg["request_checksum_calculation"] == "when_required"
+    assert cfg["response_checksum_validation"] == "when_required"
+    assert cfg["s3"]["addressing_style"] == "path"
+
+
+def test_cloud_without_a_bucket_does_not_report_a_saved_recording(monkeypatch):
+    for name in (
+        "OBJECT_STORE_ENDPOINT",
+        "OBJECT_STORE_BUCKET",
+        "OBJECT_STORE_ACCESS_KEY",
+        "OBJECT_STORE_SECRET_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DEPLOY_MODE", "cloud")
+    store = store_for_environment()
+    assert isinstance(store, UnconfiguredStore)
+    try:
+        store.save({"id": "x"}, b"abc")
+    except RuntimeError as exc:
+        assert "not configured" in str(exc)
+    else:
+        raise AssertionError("an unconfigured cloud save must fail")
 
 
 def test_a_signature_that_does_not_match_the_name_is_refused():
