@@ -446,3 +446,33 @@ def test_require_verified_profile_classifies_transport_failures(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: _Body())
     assert require_verified_profile("Bearer live-token")["id"] == "paid-user"
+
+
+def test_solo_room_accepts_the_session_cookie_over_a_stale_bearer(monkeypatch):
+    """A reloaded class page sends the login cookie, not the in-memory token."""
+    monkeypatch.setattr(
+        "aoep_shared.live_room_rewards.profile_from_authorization",
+        _profiles,
+    )
+    lesson_id = _lesson()
+    opened = client.post(
+        "/api/live-rooms/solo",
+        json={"lesson_id": lesson_id},
+        headers=_auth("paid"),
+    )
+    assert opened.status_code == 200, opened.text
+    room_id = opened.json()["room_id"]
+    client.cookies.set("aoep_session", "paid")
+    try:
+        viewed = client.get(
+            f"/api/live-rooms/{room_id}",
+            headers={"Authorization": "Bearer expired-token"},
+        )
+        assert viewed.status_code == 200, viewed.text
+        joined = client.post(
+            f"/api/live-rooms/{room_id}/join",
+            json={"name": "Ada", "identity": "ada-cookie"},
+        )
+        assert joined.status_code == 200, joined.text
+    finally:
+        client.cookies.clear()
