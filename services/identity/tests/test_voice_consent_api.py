@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -166,6 +167,11 @@ def test_each_line_is_saved_on_its_own_request():
     heard = admin.get(f"/pvt/voice-consent/{item_id}/takes/en-2", headers=admin_headers)
     assert heard.status_code == 200
     assert heard.content.startswith(b"RIFF")
+
+
+def test_the_identity_image_pins_boto3():
+    text = Path(__file__).resolve().parents[1].joinpath("requirements.txt").read_text(encoding="utf-8")
+    assert "boto3==1.43.108" in text
 
 
 def test_a_storage_failure_says_why():
