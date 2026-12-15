@@ -6,4 +6,6 @@ redis==5.0.7
 pytest==8.2.2
 PyJWT==2.10.1
 cryptography==46.0.2
+# Enrollment recordings upload to Vultr. The base image does not include boto3.
+boto3==1.43.108
 # Installed editable in dev: ../../packages/shared (aoep-shared)
