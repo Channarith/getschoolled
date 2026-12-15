@@ -34,9 +34,12 @@ test("voices are grouped by the language they speak, English opens with Sage, an
   const out = buildVoiceGroups({ groups: [...groups, cantonese], clones: CLONES, salaneLabel: "Salane Voice (Sage)", hasDefault: true, nativeNames: { km: "ខ្មែរ", yue: "粵語", en: "English" } });
   expect(out[0].key).toBe("en");
   expect(out.map((g) => g.label)).toEqual(expect.arrayContaining(["English", "ខ្មែរ", "粵語"]));
-  expect(out[0].options.map((o) => o.key)).toEqual([`${AUTO_PREFIX}en`, `${CUSTOM_PREFIX}channarith`, "en-US-AvaNeural", "en-US-GuyNeural"]);
+  expect(out[0].options.map((o) => o.key)).toEqual([`${AUTO_PREFIX}en`, `${CUSTOM_PREFIX}channarith`, "en-US-AvaNeural", "en-US-GuyNeural", `${CUSTOM_PREFIX}wei@en`]);
   expect(out[0].options[0].label).toBe("Sage · English");
-  expect(out.find((g) => g.key === "yue")!.options.map((o) => o.key)).toEqual([`${CUSTOM_PREFIX}wei`, "zh-HK-HiuMaanNeural"]);
+  expect(out[0].options.find((o) => o.key === `${CUSTOM_PREFIX}wei@en`)!.label).toMatch(/^Wei · /);
+  expect(out.find((g) => g.key === "yue")!.options.map((o) => o.key)).toEqual([`${CUSTOM_PREFIX}wei`, "zh-HK-HiuMaanNeural", `${CUSTOM_PREFIX}channarith@yue`]);
+  expect(out.find((g) => g.key === "es")).toBeTruthy();
+  expect(out.find((g) => g.key === "tl")!.options.map((o) => o.key)).toEqual([`${CUSTOM_PREFIX}channarith@tl`, `${CUSTOM_PREFIX}wei@tl`]);
   expect(out.find((g) => g.key === "km")!.options[0].label).toBe("Sreymom (F) · ខ្មែរ");
   expect(out.some((g) => g.options.some((o) => o.key.startsWith(AUTO_PREFIX) && g.key !== "en"))).toBe(false);
   const rows = flattenVoiceGroups(out);
@@ -69,9 +72,10 @@ test("the selected option is a voice: the picked one, else the first voice of th
   const k = (o: object) => selectedVoiceKey({ cloneId: "", cloneListed: false, savedVoiceId: "", locale: "en", groups: out, ...o });
   expect(k({})).toBe(`${AUTO_PREFIX}en`);
   expect(k({ locale: "yue" })).toBe(`${CUSTOM_PREFIX}wei`);
-  expect(k({ locale: "th" })).toBe(`${AUTO_PREFIX}en`);
+  expect(k({ locale: "xx" })).toBe(`${AUTO_PREFIX}en`);
+  expect(k({ cloneId: "wei", cloneListed: true, locale: "es" })).toBe(`${CUSTOM_PREFIX}wei@es`);
   expect(k({ savedVoiceId: "km-KH-SreymomNeural" })).toBe("km-KH-SreymomNeural");
-  expect(k({ cloneId: "wei", cloneListed: true })).toBe(`${CUSTOM_PREFIX}wei`);
+  expect(k({ cloneId: "wei", cloneListed: true })).toBe(`${CUSTOM_PREFIX}wei@en`);
   expect(k({ cloneId: "wei", cloneListed: false })).toBe(`${AUTO_PREFIX}en`);
 });
 

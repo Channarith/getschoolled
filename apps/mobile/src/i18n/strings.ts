@@ -1503,6 +1503,7 @@ export const STRINGS: Record<LocaleCode, Dict> = {
   cs: { ...MACHINE.cs },
   km: { ...MACHINE.km, ...PACK.km, ...GAP.km, ...KM },
   yue: { ...MACHINE.yue, ...PACK.yue },
+  tl: {},
 };
 
 export const FALLBACK: Record<StringKey, string> = EN;

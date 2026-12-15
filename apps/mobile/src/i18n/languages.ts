@@ -10,7 +10,7 @@ export type LocaleCode =
   | "en" | "en-GB" | "en-AU" | "en-SG"
   | "es" | "fr" | "de" | "it" | "pt" | "nl" | "pl" | "ru" | "uk"
   | "tr" | "ar" | "he" | "hi" | "bn" | "ur" | "fa" | "zh" | "ja" | "ko"
-  | "vi" | "th" | "id" | "sw" | "el" | "cs" | "km" | "yue";
+  | "vi" | "th" | "tl" | "id" | "sw" | "el" | "cs" | "km" | "yue";
 
 export type LanguageInfo = {
   code: LocaleCode;
@@ -51,6 +51,7 @@ export const LANGUAGES: LanguageInfo[] = [
   { code: "ur", name: "Urdu",               native: "اردو",              flag: "🇵🇰", rtl: true, tier: "fallback" },
   { code: "fa", name: "Persian",            native: "فارسی",            flag: "🇮🇷", rtl: true, tier: "fallback" },
   { code: "th", name: "Thai",               native: "ไทย",               flag: "🇹🇭", tier: "fallback" },
+  { code: "tl", name: "Tagalog",            native: "Tagalog",          flag: "🇵🇭", tier: "fallback" },
   { code: "id", name: "Indonesian",         native: "Bahasa Indonesia", flag: "🇮🇩", tier: "fallback" },
   { code: "sw", name: "Swahili",            native: "Kiswahili",        flag: "🇰🇪", tier: "fallback" },
   { code: "el", name: "Greek",              native: "Ελληνικά",         flag: "🇬🇷", tier: "fallback" },

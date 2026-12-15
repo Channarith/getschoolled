@@ -159,6 +159,15 @@ export async function cloneVoiceLanguages(voice: string): Promise<string[]> {
   return index ? Object.keys(index.clips || {}).filter((l) => (index.clips?.[l] || []).length > 0) : [];
 }
 
+/** The English clips were published under this id; the picker shows one Wei. */
+const CLIP_FALLBACKS: Record<string, string[]> = { wei: ["wei-miao"] };
+
+/** The name in the voice menu. Wei Miao is shown as Wei. */
+export function companyVoiceName(id: string, label: string): string {
+  if (id === "wei" || id === "wei-miao") return "Wei";
+  return label;
+}
+
 const misses = new Set<string>();
 
 export function resetCloneVoiceCacheForTests(): void {
@@ -173,13 +182,14 @@ export async function cloneClipUrl(lang: string, text: string, voice?: string): 
   if (!text.trim()) return null;
   voice = voice ?? await resolveSelectedVoice();   // no explicit voice: the visitor's choice, else the published default (Sage)
   if (!voice || voice === DEFAULT_VOICE_ID) return null;
-  const active = (await loadCloneVoices()).some((v) => v.id === voice);   // consent revoked => not listed => no clip
-  if (!active) return null;
-  const index = await loadIndex(voice);
-  if (!index) return null;
   const l = (lang || "en").split(/[-_]/)[0].toLowerCase();
   const h = clipHash(l, text);
-  if (index.clips?.[l]?.includes(h)) return `${ASSETS}/${encodeURIComponent(voice)}/${l}/${h}.${index.ext || "mp3"}`;
+  const voices = (await loadCloneVoices()).filter((v) => v.active);
+  for (const id of [voice, ...(CLIP_FALLBACKS[voice] || [])]) {
+    if (!voices.some((v) => v.id === id)) continue;   // consent revoked => not listed => no clip
+    const index = await loadIndex(id);
+    if (index?.clips?.[l]?.includes(h)) return `${ASSETS}/${encodeURIComponent(id)}/${l}/${h}.${index.ext || "mp3"}`;
+  }
   const key = `${l}:${h}`;
   if (!misses.has(key)) {
     misses.add(key);

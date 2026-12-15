@@ -1,6 +1,12 @@
 // Helpers for the single voice list (home footer and Settings). Mirrors apps/web/app/lib/voicePicker.ts so the app and the site list the same voices.
 import type { VoiceGroup } from "./api";
 
+/** The name in the voice menu. Wei Miao is shown as Wei. */
+function menuName(id: string, label: string): string {
+  if (id === "wei" || id === "wei-miao") return "Wei";
+  return label;
+}
+
 /** Voice name without the accent prefix, e.g. "New York — Guy (M)" -> "Guy (M)". */
 function voiceName(label: string): string {
   const parts = label.split("—");
@@ -60,7 +66,49 @@ export const AUTO_PREFIX = "auto:";
 export type VoiceOption = { key: string; label: string; header?: boolean; locale?: string };
 /** One language of the picker: its header, the English name (for search) and its options (never includes the header row). */
 export type VoiceOptionGroup = { key: string; label: string; english: string; options: VoiceOption[] };
-export type PickerClone = { id: string; label: string; name?: string; primary_lang?: string; default?: boolean; active?: boolean; kind?: string };
+export type PickerClone = {
+  id: string; label: string; name?: string; primary_lang?: string; langs?: string[];
+  default?: boolean; active?: boolean; kind?: string;
+};
+
+/** Languages Channarith and Wei are offered in. Same list as the website picker. */
+export const COMPANY_VOICE_LANGS = [
+  "en", "zh", "es", "fr", "km", "yue", "nl", "de", "ja", "tl",
+  "it", "pt", "ru", "ar", "hi", "ko", "vi", "pl", "uk", "tr",
+  "he", "bn", "ur", "fa", "th", "id", "sw", "el", "cs",
+] as const;
+
+const COMPANY_VOICE_IDS = new Set(["channarith", "wei", "wei-miao"]);
+
+/** Group keys this voice appears in. The recorded language is first. */
+export function voiceListingLangs(c: PickerClone, extra: readonly string[] = []): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (lang: string) => {
+    const key = groupKeyForVoice(lang);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(key);
+  };
+  push(c.primary_lang || "en");
+  const more = COMPANY_VOICE_IDS.has(c.id) ? [...COMPANY_VOICE_LANGS, ...(c.langs || []), ...extra] : [...(c.langs || []), ...extra];
+  for (const lang of more) push(lang);
+  return out;
+}
+
+/** "clone:wei" for the voice's own language, "clone:wei@zh" when the same voice is listed under another. */
+export function cloneOptionKey(id: string, lang: string, home: string): string {
+  return lang === home ? `${CUSTOM_PREFIX}${id}` : `${CUSTOM_PREFIX}${id}@${lang}`;
+}
+
+/** Split a picker key into the voice id and the language group it was chosen from. */
+export function parseCloneOption(value: string): { id: string; lang: string } {
+  if (!value.startsWith(CUSTOM_PREFIX)) return { id: "", lang: "" };
+  const raw = value.slice(CUSTOM_PREFIX.length);
+  const at = raw.lastIndexOf("@");
+  if (at <= 0) return { id: raw, lang: "" };
+  return { id: raw.slice(0, at), lang: raw.slice(at + 1) };
+}
 
 /** Same rule as languageFamily() in voiceLanguage.ts (a test keeps the two equal): "zh-HK" and "yue" are Cantonese, else the primary subtag. */
 export function groupKeyForVoice(locale: string): string {
@@ -108,11 +156,20 @@ export function buildVoiceGroups(args: {
     const g = group(groupKeyForVoice(v.locale || v.language));
     g.options.push({ key: v.id, label: withLanguage(voiceName(v.label), g.label), locale: v.locale });
   }
+  const catalogKeys = [...by.keys()];
+  const weiListed = clones.some((c) => c.id === "wei" && c.active !== false);
   for (const c of clones) {
     if (c.active === false || (c.default && hasDefault)) continue;   // Sage is the English group's first entry, not a second copy
-    const g = group(groupKeyForVoice(c.primary_lang || "en"));
-    const name = c.kind === "stock" ? (c.name || c.label) : c.label;
-    g.options.unshift({ key: `${CUSTOM_PREFIX}${c.id}`, label: withLanguage(name, g.label), locale: c.primary_lang || "en" });
+    if (c.id === "wei-miao" && weiListed) continue;   // one Wei row; English clips still resolve through wei-miao
+    const name = c.kind === "stock" ? (c.name || c.label) : menuName(c.id, c.label);
+    const langs = voiceListingLangs(c, catalogKeys);
+    const home = langs[0] || "en";
+    for (const key of langs) {
+      const g = group(key);
+      const option = { key: cloneOptionKey(c.id, key, home), label: withLanguage(name, g.label), locale: key };
+      if (key === home) g.options.unshift(option);
+      else g.options.push(option);
+    }
   }
   const english = group("en");   // English always exists: it carries Sage even when the catalog is offline
   english.options.unshift({
@@ -144,7 +201,15 @@ export function flattenVoiceGroups(groups: VoiceOptionGroup[]): VoiceOption[] {
 /** The option that is selected: the picked voice, else the first voice that speaks the current language, else Sage. */
 export function selectedVoiceKey(args: { cloneId: string; cloneListed: boolean; savedVoiceId: string; locale: string; groups: VoiceOptionGroup[] }): string {
   const { cloneId, cloneListed, savedVoiceId, locale, groups } = args;
-  if (cloneId && cloneListed) return `${CUSTOM_PREFIX}${cloneId}`;
+  if (cloneId && cloneListed) {
+    const listed = cloneId === "wei-miao" && groups.some((g) => g.options.some((o) => o.key === `${CUSTOM_PREFIX}wei` || o.key.startsWith(`${CUSTOM_PREFIX}wei@`)))
+      ? "wei"
+      : cloneId;
+    const family = groupKeyForVoice(locale);
+    const suffixed = `${CUSTOM_PREFIX}${listed}@${family}`;
+    if (groups.some((g) => g.options.some((o) => o.key === suffixed))) return suffixed;
+    return `${CUSTOM_PREFIX}${listed}`;
+  }
   if (savedVoiceId) return savedVoiceId;
   const match = groups.find((g) => g.key === groupKeyForVoice(locale));
   if (match?.options[0]) return match.options[0].key;

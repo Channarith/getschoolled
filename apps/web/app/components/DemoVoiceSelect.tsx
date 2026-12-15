@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import {
-  DEFAULT_VOICE_ID, VOICE_CHOICE_EVENT, defaultCloneVoice, getSelectedVoice, loadCloneVoices, salaneVoiceLabel, setSelectedVoice, type CloneVoice,
+  DEFAULT_VOICE_ID, VOICE_CHOICE_EVENT, companyVoiceName, defaultCloneVoice, getSelectedVoice, loadCloneVoices, salaneVoiceLabel, setSelectedVoice, type CloneVoice,
 } from "../lib/cloneVoice";
 
 /** Picks the narration voice for the demos: the Salane Voice (Sage, the published default) or a consented company voice. Hidden until a voice is published. */
@@ -26,20 +26,22 @@ export default function DemoVoiceSelect({ className }: { className?: string }) {
 
   if (!voices.length) return null;
   const defaultId = defaultCloneVoice(voices)?.id;
-  const others = voices.filter((v) => v.id !== defaultId);   // the default is the first option, not a second copy
-  const current = choice === DEFAULT_VOICE_ID ? defaultCloneVoice(voices) : voices.find((v) => v.id === choice);
+  const weiListed = voices.some((v) => v.id === "wei" && v.active);
+  const others = voices.filter((v) => v.id !== defaultId && !(v.id === "wei-miao" && weiListed));   // one Wei; the default is the first option
+  const shownChoice = choice === "wei-miao" && weiListed ? "wei" : choice;
+  const current = shownChoice === DEFAULT_VOICE_ID ? defaultCloneVoice(voices) : voices.find((v) => v.id === shownChoice);
   return (
     <label className={className ?? "demo-voice-select"} style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 14 }}>
       <span>Narrator voice</span>
       <select
         aria-label="Narrator voice"
-        value={choice}
+        value={shownChoice}
         onChange={(e) => { setChoice(e.target.value); setSelectedVoice(e.target.value); }}
       >
         <option value={DEFAULT_VOICE_ID}>{salaneVoiceLabel(voices)}</option>
-        {others.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+        {others.map((v) => <option key={v.id} value={v.id}>{companyVoiceName(v.id, v.label)}</option>)}
       </select>
-      {current && <small style={{ opacity: 0.75 }}>{current.ai_label}</small>}
+      {current && <small style={{ opacity: 0.75 }}>{current.id === "wei" || current.id === "wei-miao" ? "AI-generated voice of Wei" : current.ai_label}</small>}
     </label>
   );
 }

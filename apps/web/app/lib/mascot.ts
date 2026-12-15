@@ -24,6 +24,8 @@ export function normalizeMascotLocale(locale: string | null | undefined): Locale
     raw === "zh-hk" || raw.startsWith("zh-hk") ||
     raw === "zh-mo" || raw.startsWith("zh-mo")
   ) return "zh";
+  // Tagalog is a voice language; it has no mascot file of its own.
+  if (raw === "tl" || raw.startsWith("tl-") || raw === "fil" || raw.startsWith("fil-")) return "en";
   const base = raw.split("-")[0];
   return (LOCALES as readonly string[]).includes(base) ? (base as Locale) : "en";
 }

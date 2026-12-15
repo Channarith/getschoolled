@@ -7,18 +7,18 @@
       "model": "voxcpm2",
       "active": true,
       "primary_lang": "en",
-      "langs": ["en", "km"],
+      "langs": ["en", "zh", "es", "fr", "km", "yue", "nl", "de", "ja", "tl", "it", "pt", "ru", "ar", "hi", "ko", "vi", "pl", "uk", "tr", "he", "bn", "ur", "fa", "th", "id", "sw", "el", "cs"],
       "ai_label": "AI-generated voice of Channarith",
       "gender": "male"
     },
     {
       "id": "wei-miao",
-      "label": "Wei Miao",
+      "label": "Wei",
       "speaker": "wei-miao",
       "model": "voxcpm2",
       "active": true,
       "primary_lang": "en",
-      "ai_label": "AI-generated voice of Wei Miao",
+      "ai_label": "AI-generated voice of Wei",
       "gender": "female"
     },
     {
@@ -28,7 +28,7 @@
       "model": "voxcpm2",
       "active": true,
       "primary_lang": "yue",
-      "langs": ["zh", "yue"],
+      "langs": ["en", "zh", "es", "fr", "km", "yue", "nl", "de", "ja", "tl", "it", "pt", "ru", "ar", "hi", "ko", "vi", "pl", "uk", "tr", "he", "bn", "ur", "fa", "th", "id", "sw", "el", "cs"],
       "ai_label": "AI-generated voice of Wei",
       "gender": "female"
     },
