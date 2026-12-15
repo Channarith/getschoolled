@@ -6,7 +6,8 @@ COPY packages/shared /app/packages/shared
 COPY VERSION /app/VERSION
 COPY services/billing/requirements.txt /app/services/billing/requirements.txt
 RUN pip install --no-cache-dir -e /app/packages/shared \
-    && pip install --no-cache-dir -r /app/services/billing/requirements.txt
+    && pip install --no-cache-dir -r /app/services/billing/requirements.txt \
+    && python -c 'import redis'
 COPY services/billing /app/services/billing
 ENV PYTHONPATH=/app/services/billing/src
 WORKDIR /app/services/billing

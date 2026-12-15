@@ -1,0 +1,5 @@
+# Harvest export and source readers. The base aoep-shared install does not include these.
+pypdf==4.2.0
+beautifulsoup4==4.12.3
+python-pptx==0.6.23
+python-docx==1.1.2

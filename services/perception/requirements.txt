@@ -11,5 +11,7 @@ opencv-contrib-python-headless==4.10.0.84
 onnxruntime==1.27.0
 numpy==2.2.6
 sherpa-onnx==1.12.40
+# Shared rate limits (REDIS_URL is set on every Vultr pod).
+redis==5.0.7
 cryptography==46.0.2
 # Installed editable in dev: ../../packages/shared (aoep-shared / eduplatform-shared)
