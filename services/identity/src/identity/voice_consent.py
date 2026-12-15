@@ -36,6 +36,7 @@ _HITS: dict[str, list[float]] = {}
 
 class ConsentStore(Protocol):
     def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict: ...
+    def add_take(self, item_id: str, take_id: str, text: str, audio: bytes, content_type: str) -> dict | None: ...
     def list_records(self) -> list[dict]: ...
     def audio_of(self, item_id: str) -> tuple[bytes, str] | None: ...
     def take_of(self, item_id: str, take_id: str) -> tuple[bytes, str] | None: ...
@@ -54,6 +55,20 @@ class MemoryStore:
         if takes:
             self.takes[record["id"]] = {key: (blob, record["content_type"]) for key, blob in takes.items()}
         return dict(record)
+
+    def add_take(self, item_id: str, take_id: str, text: str, audio: bytes, content_type: str) -> dict | None:
+        row = self.records.get(item_id)
+        if row is None:
+            return None
+        readings = [item for item in (row.get("readings") or []) if isinstance(item, dict) and item.get("id") != take_id]
+        readings.append({"id": take_id, "text": text, "bytes": len(audio)})
+        row["readings"] = readings
+        row["bytes"] = sum(int(item.get("bytes") or 0) for item in readings)
+        row["content_type"] = content_type or row.get("content_type") or "audio/webm"
+        self.takes.setdefault(item_id, {})[take_id] = (audio, row["content_type"])
+        if item_id not in self.audio:
+            self.audio[item_id] = (audio, row["content_type"])
+        return dict(row)
 
     def list_records(self) -> list[dict]:
         return sorted(self.records.values(), key=lambda row: row.get("created_at", ""), reverse=True)
@@ -107,19 +122,31 @@ class BucketStore:
     def _client(self):
         if self._injected is not None:
             return self._injected
+        # boto3 1.43 sends a checksum Vultr answers empty. Set this before the
+        # client is built; a new image is not required for the flag to apply.
+        os.environ["AWS_REQUEST_CHECKSUM_CALCULATION"] = "when_required"
+        os.environ["AWS_RESPONSE_CHECKSUM_VALIDATION"] = "when_required"
         import boto3
         from botocore.config import Config
 
         from aoep_shared.providers.object_store import _s3_region
 
         endpoint = os.environ["OBJECT_STORE_ENDPOINT"].strip()
+        cfg = vultr_client_config()
+        try:
+            config = Config(**cfg)
+        except TypeError:
+            cfg.pop("request_checksum_calculation", None)
+            cfg.pop("response_checksum_validation", None)
+            config = Config(**cfg)
+        region = os.environ.get("OBJECT_STORE_REGION", "").strip() or _s3_region(endpoint)
         return boto3.client(
             "s3",
             endpoint_url=endpoint,
             aws_access_key_id=os.environ["OBJECT_STORE_ACCESS_KEY"].strip(),
             aws_secret_access_key=os.environ["OBJECT_STORE_SECRET_KEY"].strip(),
-            region_name=_s3_region(endpoint),
-            config=Config(**vultr_client_config()),
+            region_name=region,
+            config=config,
         )
 
     def _bucket(self) -> str:
@@ -157,6 +184,40 @@ class BucketStore:
             json.dumps(record).encode("utf-8"), "application/json",
         )
         return dict(record)
+
+    def _load(self, client, bucket: str, item_id: str) -> dict | None:
+        try:
+            raw = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/record.json")["Body"].read()
+            row = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return None
+        return row if isinstance(row, dict) else None
+
+    def add_take(self, item_id: str, take_id: str, text: str, audio: bytes, content_type: str) -> dict | None:
+        if not _ID.match(item_id) or not _TAKE.match(take_id):
+            return None
+        client = self._client()
+        bucket = self._bucket()
+        row = self._load(client, bucket, item_id)
+        if row is None:
+            return None
+        ext = _audio_ext(content_type)
+        self._put(client, bucket, f"{PREFIX}/{item_id}/takes/{take_id}", audio, content_type)
+        self._put(client, bucket, f"{PREFIX}/{item_id}/takes/{take_id}.{ext}", audio, content_type)
+        transcript = (
+            f"language: {row.get('language') or ''}\n"
+            f"id: {take_id}\n"
+            f"name: {row.get('name') or ''}\n\n"
+            f"{text}\n"
+        ).encode("utf-8")
+        self._put(client, bucket, f"{PREFIX}/{item_id}/takes/{take_id}.txt", transcript, "text/plain; charset=utf-8")
+        readings = [item for item in (row.get("readings") or []) if isinstance(item, dict) and item.get("id") != take_id]
+        readings.append({"id": take_id, "text": text, "bytes": len(audio)})
+        row["readings"] = readings
+        row["bytes"] = sum(int(item.get("bytes") or 0) for item in readings)
+        row["content_type"] = content_type
+        self._put(client, bucket, f"{PREFIX}/{item_id}/record.json", json.dumps(row).encode("utf-8"), "application/json")
+        return row
 
     def list_records(self) -> list[dict]:
         client = self._client()
@@ -252,6 +313,9 @@ class UnconfiguredStore:
     def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict:
         raise RuntimeError("object storage is not configured")
 
+    def add_take(self, item_id: str, take_id: str, text: str, audio: bytes, content_type: str) -> dict | None:
+        raise RuntimeError("object storage is not configured")
+
     def list_records(self) -> list[dict]:
         raise RuntimeError("object storage is not configured")
 
@@ -293,7 +357,7 @@ def reset_rate_limit() -> None:
 def _limited(ip: str) -> bool:
     now = time.time()
     window = [stamp for stamp in _HITS.get(ip, []) if now - stamp < 3600]
-    if len(window) >= 8:
+    if len(window) >= 48:
         _HITS[ip] = window
         return True
     window.append(now)
@@ -358,6 +422,16 @@ def _public(row: dict) -> dict:
     }
 
 
+def _storage_error(exc: Exception) -> HTTPException:
+    """500, not 503: the ingress replaces 502/503/504 with an HTML page, so the form never sees the reason."""
+    logger.exception("voice enrollment recording was not stored")
+    text = " ".join(str(exc).split())
+    text = re.sub(r"(?i)(secret|password|token|aws_secret_access_key)[=:]\s*\S+", r"\1", text)
+    text = re.sub(r"\b[A-Za-z0-9/+]{24,}\b", "[redacted]", text)
+    reason = f"{type(exc).__name__}: {text[:160]}".strip()
+    return HTTPException(status_code=500, detail=f"the recording could not be saved ({reason})")
+
+
 def install(app, require_admin) -> None:
     @app.post("/pvt/voice-consent")
     def submit_voice_consent(body: dict, request: Request) -> dict:
@@ -405,9 +479,34 @@ def install(app, require_admin) -> None:
         try:
             get_store(app).save(record, audio, takes or None)
         except Exception as exc:
-            logger.exception("voice enrollment recording was not stored")
-            raise HTTPException(status_code=503, detail="the recording could not be saved") from exc
+            raise _storage_error(exc) from exc
         return {"saved": True, "id": item_id, "name": name, "readings": len(readings)}
+
+    @app.post("/pvt/voice-consent/{item_id}/takes")
+    def add_voice_consent_take(item_id: str, body: dict, request: Request) -> dict:
+        from aoep_shared.client_ip import client_ip
+
+        if not _ID.match(item_id):
+            raise HTTPException(status_code=404, detail="no such recording")
+        peer = request.client.host if request.client else ""
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        if _limited(client_ip(headers, peer)):
+            raise HTTPException(status_code=429, detail="too many recordings from this address; try again later")
+        take_id = str(body.get("id") or "")
+        text = " ".join(str(body.get("text") or "").split())
+        if not _TAKE.match(take_id) or not text or len(text) > 500:
+            raise HTTPException(status_code=422, detail="record each reading on the page")
+        content_type = str(body.get("content_type") or "audio/webm").split(";")[0].strip().lower()
+        if not content_type.startswith("audio/"):
+            raise HTTPException(status_code=422, detail="the recording must be audio")
+        audio = _decode_audio(body.get("audio_b64"), MAX_TAKE)
+        try:
+            row = get_store(app).add_take(item_id, take_id, text, audio, content_type)
+        except Exception as exc:
+            raise _storage_error(exc) from exc
+        if row is None:
+            raise HTTPException(status_code=404, detail="no such recording")
+        return {"saved": True, "id": item_id, "name": row.get("name", ""), "readings": len(row.get("readings") or [])}
 
     @app.get("/pvt/voice-consent")
     def list_voice_consent(_acct=Depends(require_admin)) -> dict:

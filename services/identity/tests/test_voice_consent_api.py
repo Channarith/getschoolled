@@ -147,6 +147,41 @@ def test_cloud_without_a_bucket_does_not_report_a_saved_recording(monkeypatch):
         raise AssertionError("an unconfigured cloud save must fail")
 
 
+def test_each_line_is_saved_on_its_own_request():
+    admin, admin_headers, _, _ = setup()
+    first = client.post("/pvt/voice-consent", json=_body(
+        language="en",
+        takes=[{"id": "en-1", "text": "Good morning.", "audio_b64": AUDIO}],
+    ))
+    assert first.status_code == 200, first.text
+    item_id = first.json()["id"]
+    second = client.post(
+        f"/pvt/voice-consent/{item_id}/takes",
+        json={"id": "en-2", "text": "A second line of the reading.", "audio_b64": AUDIO, "content_type": "audio/webm"},
+    )
+    assert second.status_code == 200, second.text
+    listed = admin.get("/pvt/voice-consent", headers=admin_headers)
+    readings = {row["id"] for row in listed.json()["people"][0]["readings"]}
+    assert readings == {"en-1", "en-2"}
+    heard = admin.get(f"/pvt/voice-consent/{item_id}/takes/en-2", headers=admin_headers)
+    assert heard.status_code == 200
+    assert heard.content.startswith(b"RIFF")
+
+
+def test_a_storage_failure_says_why():
+    setup()
+
+    class Boom:
+        def save(self, *args, **kwargs):
+            raise RuntimeError("AccessDenied")
+
+    app.state.voice_consent_store = Boom()
+    saved = client.post("/pvt/voice-consent", json=_body())
+    assert saved.status_code == 500
+    assert "AccessDenied" in saved.json()["detail"]
+    assert "could not be saved" in saved.json()["detail"]
+
+
 def test_a_signature_that_does_not_match_the_name_is_refused():
     setup()
     resp = client.post("/pvt/voice-consent", json=_body(signature="Someone Else"))
