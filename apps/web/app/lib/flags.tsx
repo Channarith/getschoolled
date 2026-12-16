@@ -232,13 +232,11 @@ export function useFullNavTabs(): boolean {
 }
 
 /**
- * True (default) when the simplified Vision Play Lab mode is on: /arcade
- * shows ONLY the Vision Arcade iframe and hides the rest of the games hub
- * (banner, categories, picker, leaderboard, etc.). Admin can toggle via
- * `arcade.vision_only` in /admin to restore the full arcade hub.
+ * Public /arcade is machine vision only. A stored `arcade.vision_only=false`
+ * used to bring Salareen Worlds and the rest of the games catalog back.
  */
 export function useArcadeVisionOnly(): boolean {
-  return useFlag<boolean>("arcade.vision_only", true);
+  return true;
 }
 
 /** Resolved ``ux.voice_pause_submit_ms`` (default 4.5s). */

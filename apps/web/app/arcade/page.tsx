@@ -48,11 +48,8 @@ function subjectLabel(cat: GamesCatalog | null, id: string): string {
 export default function ArcadePage() {
   const { t, locale } = useT();
   const router = useRouter();
-  // When arcade.vision_only (admin flag, default TRUE) is on, this page shows
-  // only the Vision Play Lab (webcam-driven hands-free learning) and hides
-  // the full games hub (banner, scenarios, kids games, discovery, zoo & reef,
-  // challenge AI, featured arcade, picker, rounds, results, leaderboard).
-  // Admin can turn OFF the flag in /admin to restore the full hub.
+  // Machine vision only. useArcadeVisionOnly() is locked on so a stored
+  // arcade.vision_only=false cannot bring the rest of the games catalog back.
   const arcadeVisionOnly = useArcadeVisionOnly();
   const [cat, setCat] = useState<GamesCatalog | null>(null);
   const [subject, setSubject] = useState("biology");
