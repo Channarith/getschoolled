@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-15 - v0.97.108 - Enrollment save keeps going when Vultr answers. A storage failure stays on the page, and the upload itself does not send the checksum trailer Vultr rejects.
 - 2026-12-15 - v0.97.107 - Enrollment recordings can upload. The Vultr storage helper the identity service calls is now in the shared library the image ships.
 - 2026-12-15 - v0.97.106 - Every Vultr image installs the libraries its service imports. Curriculum can read the translation bucket, the harvester can write decks, and shared rate limits use Redis.
 - 2026-12-15 - v0.97.105 - The identity image installs boto3, so enrollment recordings can upload to Vultr. The image build stops if that import is missing.

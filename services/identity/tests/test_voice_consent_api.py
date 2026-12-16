@@ -192,3 +192,65 @@ def test_a_signature_that_does_not_match_the_name_is_refused():
     setup()
     resp = client.post("/pvt/voice-consent", json=_body(signature="Someone Else"))
     assert resp.status_code == 422
+
+
+def test_the_save_path_imports_the_vultr_helper_and_region():
+    from aoep_shared.providers.object_store import _s3_region
+    from aoep_shared.translation_store import s3_client_config
+
+    assert _s3_region("https://sjc1.vultrobjects.com") == "sjc1"
+    cfg = s3_client_config()
+    built = vultr_client_config()
+    assert built["request_checksum_calculation"] == cfg["request_checksum_calculation"] == "when_required"
+    assert built["response_checksum_validation"] == "when_required"
+    assert built["s3"]["addressing_style"] == "path"
+    assert built["read_timeout"] == 60
+    try:
+        from botocore.config import Config
+    except ImportError:
+        return
+    Config(**built)
+
+
+def test_a_bucket_read_failure_is_not_reported_as_a_missing_recording():
+    admin, admin_headers, _member, _member_headers = setup()
+
+    class Broken:
+        def get_object(self, **kwargs):
+            raise RuntimeError("FlexibleChecksumError")
+
+        def list_objects_v2(self, **kwargs):
+            raise RuntimeError("FlexibleChecksumError")
+
+    app.state.voice_consent_store = BucketStore(client=Broken(), bucket="salareen-prod")
+    item_id = "11111111-1111-1111-1111-111111111111"
+    second = client.post(
+        f"/pvt/voice-consent/{item_id}/takes",
+        json={"id": "en-2", "text": "A second line of the reading.", "audio_b64": AUDIO, "content_type": "audio/webm"},
+    )
+    assert second.status_code == 500, second.text
+    assert "FlexibleChecksumError" in second.json()["detail"]
+    assert "no such recording" not in second.json()["detail"]
+    listed = admin.get("/pvt/voice-consent", headers=admin_headers)
+    assert listed.status_code == 500, listed.text
+    assert "could not be listed" in listed.json()["detail"]
+    assert "FlexibleChecksumError" in listed.json()["detail"]
+
+
+def test_a_missing_bucket_object_stays_a_not_found():
+    setup()
+
+    class Missing(Exception):
+        response = {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}}
+
+    class Gone:
+        def get_object(self, **kwargs):
+            raise Missing()
+
+    app.state.voice_consent_store = BucketStore(client=Gone(), bucket="salareen-prod")
+    item_id = "11111111-1111-1111-1111-111111111111"
+    second = client.post(
+        f"/pvt/voice-consent/{item_id}/takes",
+        json={"id": "en-2", "text": "A second line of the reading.", "audio_b64": AUDIO, "content_type": "audio/webm"},
+    )
+    assert second.status_code == 404, second.text

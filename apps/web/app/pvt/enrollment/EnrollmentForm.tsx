@@ -60,11 +60,12 @@ export default function EnrollmentForm() {
 
   async function loadPeople() {
     const response = await consentFetch("/pvt/voice-consent");
+    const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       setPeople(null);
+      if (typeof body.detail === "string") setStatus(body.detail);
       return;
     }
-    const body = await response.json();
     setPeople(Array.isArray(body.people) ? body.people : []);
   }
 
@@ -275,7 +276,7 @@ export default function EnrollmentForm() {
         <section style={{ marginTop: "2.5rem" }}>
           <h2 style={{ fontWeight: 500 }}>Recordings</h2>
           <p>Listen to each reading. Marking a voice keeps it for the website list. It does not publish lesson clips until that voice is rendered.</p>
-          {(people || []).length === 0 && <p>No recordings yet.</p>}
+          {people !== null && people.length === 0 && <p>No recordings yet.</p>}
           <ul style={{ listStyle: "none", padding: 0 }}>
             {(people || []).map((person) => (
               <li key={person.id} style={{ padding: "0.6rem 0", borderTop: "1px solid #eadfd2" }}>
