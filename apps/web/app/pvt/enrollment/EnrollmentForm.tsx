@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { IDENTITY_URL, getMe } from "../../lib/api";
-import { READING_LANGS, readingsFor, type ReadingLang } from "./readings";
+import { IDENTITY_URL, SPEECH_URL, getMe } from "../../lib/api";
+import { READING_LANGS, TRY_LANGS, readingsFor, type ReadingLang } from "./readings";
 
 const AGREEMENTS = [
   ["commercial_use", "The company may use a synthetic version of my voice in courses and products, including commercially."],
@@ -29,6 +29,51 @@ async function consentFetch(path: string, init?: RequestInit): Promise<Response>
   return fetch(`${IDENTITY_URL}${path}`, { credentials: "include", ...init });
 }
 
+async function clipToWavB64(blob: Blob): Promise<string> {
+  const audio = new AudioContext();
+  try {
+    const decoded = await audio.decodeAudioData(await blob.arrayBuffer());
+    const channel = decoded.getChannelData(0);
+    const rate = 16000;
+    const count = Math.min(Math.floor(channel.length * rate / decoded.sampleRate), rate * 12);
+    const pcm = new Int16Array(count);
+    const step = decoded.sampleRate / rate;
+    for (let i = 0; i < count; i += 1) {
+      const sample = channel[Math.min(channel.length - 1, Math.floor(i * step))] || 0;
+      const clamped = Math.max(-1, Math.min(1, sample));
+      pcm[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    }
+    const header = new ArrayBuffer(44);
+    const view = new DataView(header);
+    const mark = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+    };
+    mark(0, "RIFF");
+    view.setUint32(4, 36 + pcm.length * 2, true);
+    mark(8, "WAVE");
+    mark(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    mark(36, "data");
+    view.setUint32(40, pcm.length * 2, true);
+    const body = new Uint8Array(44 + pcm.byteLength);
+    body.set(new Uint8Array(header), 0);
+    body.set(new Uint8Array(pcm.buffer), 44);
+    let binary = "";
+    for (let i = 0; i < body.length; i += 0x8000) {
+      binary += String.fromCharCode(...body.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  } finally {
+    await audio.close();
+  }
+}
+
 function fileToB64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -49,6 +94,10 @@ export default function EnrollmentForm() {
   const [active, setActive] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [prompt, setPrompt] = useState("");
+  const [speakLang, setSpeakLang] = useState<string>(lang);
+  const [spoken, setSpoken] = useState("");
+  const [speaking, setSpeaking] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [people, setPeople] = useState<Person[] | null>(null);
   const rec = useRef<MediaRecorder | null>(null);
@@ -57,6 +106,61 @@ export default function EnrollmentForm() {
   const savedLines = useRef<Set<string>>(new Set());
   const lines = readingsFor(lang);
   const recorded = lines.filter((line) => takes[line.id]).length;
+
+  useEffect(() => { setSpeakLang(lang); }, [lang]);
+
+  async function hearVoice() {
+    const sentence = prompt.trim();
+    if (!sentence) {
+      setStatus("Type a sentence in English.");
+      return;
+    }
+    let reference: Blob | null = null;
+    let referenceText = "";
+    for (const line of lines) {
+      const blob = takes[line.id];
+      if (blob && (!reference || blob.size > reference.size)) {
+        reference = blob;
+        referenceText = line.text;
+      }
+    }
+    if (!reference) {
+      setStatus("Record a line first.");
+      return;
+    }
+    setSpeaking(true);
+    setSpoken("");
+    setStatus("Translating and speaking in your voice.");
+    try {
+      const reference_audio_b64 = await clipToWavB64(reference);
+      const response = await fetch(`${SPEECH_URL}/tts/own-voice`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text: sentence,
+          language: speakLang,
+          reference_audio_b64,
+          prompt_text: referenceText,
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || typeof body.audio_b64 !== "string") {
+        setStatus(typeof body.detail === "string" ? body.detail : "Your voice could not be spoken.");
+        return;
+      }
+      setSpoken(typeof body.text === "string" ? body.text : "");
+      setStatus("");
+      const bytes = Uint8Array.from(atob(body.audio_b64), (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: body.content_type || "audio/wav" }));
+      const player = new Audio(url);
+      player.onended = () => URL.revokeObjectURL(url);
+      await player.play();
+    } catch {
+      setStatus("Your voice could not be spoken.");
+    } finally {
+      setSpeaking(false);
+    }
+  }
 
   async function loadPeople() {
     const response = await consentFetch("/pvt/voice-consent");
@@ -270,6 +374,24 @@ export default function EnrollmentForm() {
       )}
       {phase === "done" && (
         <p>The disclosure and every reading are stored on Salareen’s private storage. They are not on the public narrator list until an admin listens and marks them.</p>
+      )}
+      {recorded > 0 && (
+        <section style={{ marginTop: "1.5rem" }}>
+          <h2 style={{ fontWeight: 500, fontSize: "1.4rem" }}>Hear your voice</h2>
+          <p>Type a sentence in English and pick a language. Your recording speaks the translation.</p>
+          <label style={{ display: "block", marginTop: "0.8rem" }}>Sentence
+            <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} style={field} />
+          </label>
+          <label style={{ display: "block", marginTop: "0.8rem" }}>Language
+            <select value={speakLang} onChange={(event) => setSpeakLang(event.target.value)} style={field}>
+              {TRY_LANGS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={speaking} onClick={() => { void hearVoice(); }} style={{ ...button, marginTop: "0.8rem" }}>
+            {speaking ? "Speaking…" : "Hear my voice"}
+          </button>
+          {spoken && <p>Spoken: {spoken}</p>}
+        </section>
       )}
       {status && <p role="status">{status}</p>}
       {admin && (

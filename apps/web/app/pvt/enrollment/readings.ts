@@ -2,6 +2,37 @@
 
 export type ReadingLang = "en" | "km" | "zh" | "yue" | "es" | "vi" | "th";
 
+export const TRY_LANGS: { id: string; label: string }[] = [
+  { id: "en", label: "English" },
+  { id: "ar", label: "Arabic" },
+  { id: "bn", label: "Bengali" },
+  { id: "yue", label: "Cantonese" },
+  { id: "zh", label: "Chinese" },
+  { id: "cs", label: "Czech" },
+  { id: "nl", label: "Dutch" },
+  { id: "fr", label: "French" },
+  { id: "de", label: "German" },
+  { id: "el", label: "Greek" },
+  { id: "he", label: "Hebrew" },
+  { id: "hi", label: "Hindi" },
+  { id: "id", label: "Indonesian" },
+  { id: "it", label: "Italian" },
+  { id: "ja", label: "Japanese" },
+  { id: "km", label: "Khmer" },
+  { id: "ko", label: "Korean" },
+  { id: "fa", label: "Persian" },
+  { id: "pl", label: "Polish" },
+  { id: "pt", label: "Portuguese" },
+  { id: "ru", label: "Russian" },
+  { id: "es", label: "Spanish" },
+  { id: "sw", label: "Swahili" },
+  { id: "th", label: "Thai" },
+  { id: "tr", label: "Turkish" },
+  { id: "uk", label: "Ukrainian" },
+  { id: "ur", label: "Urdu" },
+  { id: "vi", label: "Vietnamese" },
+];
+
 export const READING_LANGS: { id: ReadingLang; label: string }[] = [
   { id: "en", label: "English" },
   { id: "km", label: "Khmer · ខ្មែរ" },
