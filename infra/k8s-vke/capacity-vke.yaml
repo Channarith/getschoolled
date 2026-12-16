@@ -1,8 +1,8 @@
 # VKE capacity: the four working nodes are full, so a rolling update that needs a
 # surge pod never schedules and the rollout hangs (perception sat stuck for 13h).
 # Roll in place instead: take one pod down, start its replacement.
-# The GPU-only workloads need an aoep.gpu/pool node that this cluster does not
-# have; parked at 0 so they stop sitting Pending and driving autoscaler churn.
+# llm and nemotron stay at 0. CosyVoice runs on the gpu-pool node
+# (vcg-a16-6c-60g-16vram, label aoep.gpu/pool=true).
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -126,7 +126,7 @@ metadata:
   name: cosyvoice
   namespace: aoep
 spec:
-  replicas: 0
+  replicas: 1
 ---
 apiVersion: apps/v1
 kind: Deployment
