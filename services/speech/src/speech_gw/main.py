@@ -459,6 +459,117 @@ def translate(req: TranslateRequest) -> dict:
     }
 
 
+_OWN_VOICE_HITS: dict[str, list[float]] = {}
+_OWN_VOICE_MAX = 1_500_000
+_OWN_VOICE_TEXT = 600
+
+
+def reset_own_voice_limit() -> None:
+    _OWN_VOICE_HITS.clear()
+
+
+def _own_voice_limited(ip: str) -> bool:
+    import time
+
+    now = time.time()
+    window = [stamp for stamp in _OWN_VOICE_HITS.get(ip, []) if now - stamp < 3600]
+    if len(window) >= 24:
+        _OWN_VOICE_HITS[ip] = window
+        return True
+    window.append(now)
+    _OWN_VOICE_HITS[ip] = window
+    return False
+
+
+def translate_from_english(text: str, target: str) -> str:
+    """English prompt to the language the person picked. Empty when nothing actually translated."""
+    spoken = (text or "").strip()
+    if not spoken or target in {"", "en"}:
+        return spoken
+    translated = None
+    try:
+        translated = app.state.factory.speech().translate(spoken, source="en", target=target)
+    except Exception:
+        translated = None
+    if isinstance(translated, str) and translated.strip() and translated.strip() != spoken:
+        return translated.strip()
+    from aoep_shared.language_learning import translate_phrase
+
+    phrase = translate_phrase(spoken, "en", target)
+    if phrase and phrase.strip() and phrase.strip() != spoken:
+        return phrase.strip()
+    from aoep_shared.course_translation_ondemand import grok_translate
+
+    grok = grok_translate(spoken, "en", target)
+    if grok and grok.strip() and grok.strip() != spoken:
+        return grok.strip()
+    return ""
+
+
+class OwnVoiceRequest(BaseModel):
+    text: str = ""
+    language: str = "en"
+    reference_audio_b64: str = ""
+    prompt_text: str = ""
+
+
+@app.post("/tts/own-voice")
+def speak_own_voice(body: OwnVoiceRequest, request: Request) -> dict:
+    """Speak an English sentence in the caller's recording, after translating it."""
+    import base64
+    import binascii
+
+    from aoep_shared.client_ip import client_ip
+    from aoep_shared.languages import language_name, normalize_language
+
+    peer = request.client.host if request.client else ""
+    headers = {key.lower(): value for key, value in request.headers.items()}
+    if _own_voice_limited(client_ip(headers, peer)):
+        raise HTTPException(status_code=429, detail="too many voice previews from this address; try again later")
+    prompt = " ".join((body.text or "").split())
+    if not prompt or len(prompt) > _OWN_VOICE_TEXT:
+        raise HTTPException(status_code=422, detail="type a sentence in English")
+    target = normalize_language(body.language)
+    if not target:
+        raise HTTPException(status_code=422, detail="pick a language")
+    try:
+        raw = base64.b64decode(body.reference_audio_b64 or "", validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="the recording could not be read") from None
+    if len(raw) < 44 or len(raw) > _OWN_VOICE_MAX or not raw.startswith(b"RIFF") or raw[8:12] != b"WAVE":
+        raise HTTPException(status_code=422, detail="record a short clip of your voice first")
+    spoken = translate_from_english(prompt, target)
+    if not spoken:
+        name = language_name(target) or target
+        raise HTTPException(status_code=500, detail=f"that sentence could not be translated into {name}")
+    from aoep_shared import cosyvoice_tts
+    from aoep_shared.cosyvoice_tts import CosyVoiceError
+
+    cfg = app.state.config
+    if not cosyvoice_tts.cosyvoice_configured(getattr(cfg, "cosyvoice_url", "")):
+        raise HTTPException(status_code=500, detail="the voice server is not available, so this recording cannot speak yet")
+    try:
+        audio, content_type = cosyvoice_tts.synthesize(
+            spoken,
+            base_url=cfg.cosyvoice_url,
+            language=target,
+            mode="cross_lingual",
+            reference_audio_b64=base64.b64encode(raw).decode("ascii"),
+            prompt_text=(body.prompt_text or "")[:500],
+            api_key=getattr(cfg, "cosyvoice_api_key", ""),
+            timeout=90,
+        )
+    except CosyVoiceError as exc:
+        raise HTTPException(status_code=500, detail=f"your voice could not be spoken ({exc})") from exc
+    return {
+        "text": spoken,
+        "language": target,
+        "language_name": language_name(target) or target,
+        "audio_b64": base64.b64encode(audio).decode("ascii"),
+        "content_type": content_type or "audio/wav",
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Language learning: 20+ languages, multi-skill, gamified
 # --------------------------------------------------------------------------- #

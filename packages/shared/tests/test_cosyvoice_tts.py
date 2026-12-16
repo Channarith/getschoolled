@@ -57,6 +57,28 @@ def test_synthesize_requires_text_and_url():
         cosyvoice_tts.synthesize("hi", base_url="")
 
 
+def test_synthesize_sends_a_reference_clip_for_cross_lingual(monkeypatch):
+    captured = {}
+
+    def fake_post(url, *, data, headers, timeout):
+        captured["body"] = json.loads(data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return b"RIFF" + b"x" * 5000, "audio/wav"
+
+    monkeypatch.setattr(cosyvoice_tts, "_http_post", fake_post)
+    cosyvoice_tts.synthesize(
+        "សួស្តី", base_url="http://cosy:9880", language="km", mode="cross_lingual",
+        reference_audio_b64="QUJD", prompt_text="Good morning.", timeout=90,
+    )
+    body = captured["body"]
+    assert body["mode"] == "cross_lingual"
+    assert body["reference_audio_b64"] == "QUJD"
+    assert body["speaker_wav_b64"] == "QUJD"
+    assert body["prompt_text"] == "Good morning."
+    assert body["text"] == "សួស្តី"
+    assert captured["timeout"] == 90
+
+
 def test_synthesize_rejects_too_short_audio(monkeypatch):
     monkeypatch.setattr(cosyvoice_tts, "_http_post", lambda *a, **k: (b"tiny", "audio/wav"))
     with pytest.raises(cosyvoice_tts.CosyVoiceError):

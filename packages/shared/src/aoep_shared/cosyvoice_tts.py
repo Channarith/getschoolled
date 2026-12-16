@@ -75,6 +75,8 @@ def synthesize(
     api_key: Optional[str] = None,
     path: str = "",
     timeout: float = 45.0,
+    reference_audio_b64: str = "",
+    prompt_text: str = "",
 ) -> Tuple[bytes, str]:
     """Render ``text`` to audio via a CosyVoice 2 server. Returns (bytes, content_type).
 
@@ -89,14 +91,22 @@ def synthesize(
         raise CosyVoiceError("COSYVOICE_URL is not set")
     key = api_key if api_key is not None else os.environ.get("COSYVOICE_API_KEY", "")
     endpoint = url + (path or os.environ.get("COSYVOICE_PATH", "") or DEFAULT_PATH)
-    body = json.dumps({
+    payload = {
         "text": narration,
         "language": language or "en",
         "speaker": speaker or "",
         "instruct": instruct or "",
         "mode": mode or _mode_for(instruct or "", speaker or ""),
         "sample_rate": DEFAULT_SAMPLE_RATE,
-    }).encode("utf-8")
+    }
+    reference = (reference_audio_b64 or "").strip()
+    if reference:
+        payload["reference_audio_b64"] = reference
+        payload["speaker_wav_b64"] = reference
+        payload["mode"] = mode or "cross_lingual"
+    if (prompt_text or "").strip():
+        payload["prompt_text"] = prompt_text.strip()
+    body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "audio/wav, audio/mpeg"}
     if (key or "").strip():
         headers["Authorization"] = f"Bearer {key.strip()}"
