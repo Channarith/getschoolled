@@ -134,15 +134,12 @@ FLAG_CATALOG: List[FlagSpec] = [
              "you cannot lock yourself out."),
 
     # --- arcade / vision play lab -------------------------------------------- #
-    FlagSpec("arcade.vision_only", FlagType.BOOL, False, "arcade",
-             "Simplified Vision Play mode. When ON (default), /arcade "
-             "shows ONLY Machine Vision (webcam-driven hands-free "
-             "learning: faces, hands, letters, movement, listening) and "
-             "hides the full games catalog (Salareen Worlds banner, "
-             "Professional scenarios, Kids' Games, Discovery Games, Zoo & "
-             "Reef, Challenge the AI, Featured arcade games, game picker, "
-             "rounds, results, leaderboard). Turn OFF in /admin to restore "
-             "the full arcade hub for every account."),
+    FlagSpec("arcade.vision_only", FlagType.BOOL, True, "arcade",
+             "Machine vision only. /arcade shows ONLY Machine Vision "
+             "(webcam-driven hands-free learning: faces, hands, letters, "
+             "movement, listening) and hides the full games catalog. "
+             "The public page stays machine-vision only even if this "
+             "switch is off; the catalog is hidden for now."),
 
     # --- nav / header -------------------------------------------------------- #
     # Default is False (simplified 5-tab nav). The third positional arg to
