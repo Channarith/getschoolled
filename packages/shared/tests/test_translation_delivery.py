@@ -233,6 +233,14 @@ def test_ttl_throttles_refreshes(mirror, monkeypatch):
     assert len([k for k in fake.gets if k.endswith(dl.DELIVERY_NAME)]) == first == 1
 
 
+def test_mirror_client_skips_vultr_checksum_headers():
+    cfg = store.s3_client_config()
+    assert cfg["s3"]["addressing_style"] == "path"
+    assert cfg["request_checksum_calculation"] == "when_required"
+    assert cfg["response_checksum_validation"] == "when_required"
+    assert cfg["signature_version"] == "s3v4"
+
+
 def test_disabled_backend_is_a_noop(tmp_path, monkeypatch):
     monkeypatch.delenv(store.ENV_BACKEND, raising=False)
     monkeypatch.setenv("AOEP_COURSE_TRANSLATION_DIR", str(tmp_path))

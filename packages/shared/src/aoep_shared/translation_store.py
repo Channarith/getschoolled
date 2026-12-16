@@ -85,6 +85,25 @@ def reset_for_tests() -> None:
         _status.update({"ok": None, "error": "", "synced_at": "", "files": 0, "generated_at": ""})
 
 
+def s3_client_config() -> Dict[str, Any]:
+    """Path-style SigV4, checksums only when the operation requires them.
+
+    boto3 1.43 adds a CRC32 checksum by default. Vultr answers that header empty, and the client then
+    crashes before the manifest is read. The pods that are already running can set the same switch
+    without a new image: AWS_REQUEST_CHECKSUM_CALCULATION=when_required and
+    AWS_RESPONSE_CHECKSUM_VALIDATION=when_required.
+    """
+    return {
+        "signature_version": "s3v4",
+        "request_checksum_calculation": "when_required",
+        "response_checksum_validation": "when_required",
+        "connect_timeout": 3,
+        "read_timeout": 10,
+        "retries": {"max_attempts": 2},
+        "s3": {"addressing_style": "path"},
+    }
+
+
 def _make_client() -> Any:
     if _client_factory is not None:
         return _client_factory()
@@ -102,7 +121,7 @@ def _make_client() -> Any:
         aws_access_key_id=key,
         aws_secret_access_key=secret,
         region_name=os.environ.get("OBJECT_STORE_REGION", "us-east-1"),
-        config=Config(signature_version="s3v4", connect_timeout=3, read_timeout=10, retries={"max_attempts": 2}),
+        config=Config(**s3_client_config()),
     )
 
 
