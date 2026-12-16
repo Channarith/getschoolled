@@ -43,7 +43,7 @@ One AI learning platform, many ways to learn:
 | Drive Mode (audio agent) | Eyes-free audio courses for commutes — 948 topics across 81 categories, each over 30 minutes |
 | My List | Bookmark any course for later — synced across web and mobile |
 | Netflix-style search | Magnifying-glass search in the nav finds courses, games, and settings instantly |
-| Educational arcade | 30+ games: Jeopardy, Kart Race, Creature Catch, Card Match, Uno Quiz, geometry/stocks canvases, Potion Lab, Challenge the AI duels, Zoo Safari, Reef Quest, and the other routes in `apps/web/app/arcade/` |
+| Educational arcade | Public `/arcade` is Vision Play only: webcam hands-free learning (faces, hands, letters, movement, listening). Salareen Worlds, professional scenarios, and the other game routes stay in `apps/web/app/arcade/` and are hidden |
 | Kids Academy | Age-gated section with cartoon artwork, subject filtering (no adult/professional content), and kid-safe courses |
 | Careers & Jobs | Job board (LinkedIn, Indeed, USAJobs, WeWorkRemotely, Jobspresso + free RSS sources), JD parsing, skill-gap analysis |
 | Bug reports | In-app floating bug reporter with screenshot capture; reports create GitHub Issues automatically |
@@ -59,7 +59,7 @@ One AI learning platform, many ways to learn:
 
 ## Course catalog
 
-Salareen ships **1,100+ courses** across live-class lessons, Drive Mode audio, arcade games, and language learning: 118 live-class lessons in `sample-curriculum/`, 948 Drive Mode topics, and 81 language courses (27 languages × 3 lesson types).
+Salareen ships **1,100+ courses** across live-class lessons, Drive Mode audio, and language learning: 118 live-class lessons in `sample-curriculum/`, 948 Drive Mode topics, and 81 language courses (27 languages × 3 lesson types). The public arcade is Vision Play, not the older games catalog.
 
 ### Live-class lessons (118 course folders)
 
@@ -85,8 +85,9 @@ Category names are the keys of `_TOPICS` in `packages/shared/src/aoep_shared/aud
 ### Language learning (81 courses)
 27 languages × 3 lesson types (Essential Phrases, Everyday Conversation, Travel Survival)
 
-### Educational arcade games (20+ games)
-Jeopardy! · Kart Race · Creature Catch · Card Match · Uno Quiz · Cosmic Catch · Solar Quiz 3D · Potion Lab (chemistry) · Geo Blocks · Geometry Blocks · Geometry Tetris · Shape Stack · Shape Drop · Stock Rush · Stock Trader · Market Catch · Market Moves · Market Mogul (stocks) · Zoo Safari · Photo Reveal · Reef Quest · STEM Research · Spot the Difference · Pro Scenarios · Species Match · Hidden Items · Challenge the AI Hub (Quiz Duel · Tic-Tac-Toe · Connect Four · Number Duel · Grid Master · AI Duel)
+### Vision Play
+
+The public arcade at `/arcade` shows only Vision Play: webcam-driven hands-free learning (faces, hands, letters, movement, listening). Salareen Worlds, professional scenarios, and the rest of the games catalog stay in `apps/web/app/arcade/` and are not shown.
 
 ## Brand
 
@@ -313,12 +314,14 @@ Additional screenshots live in `docs/screens/`.
 | Live class (solo & group) | Session start, slide advance, RAG Q&A with floor-request voice loop (Theodore speaks learner's name → mic opens → confirmation loop → slides resume); Pause/Resume for solo; "Say it out loud" / "Repeat after me" auto-opens mic; chat auto-reply from Theodore | `apps/web/app/class`, `apps/web/app/live-room`, `services/orchestrator` |
 | Live rooms & group classes | Salareen LiveKit rooms (participant grid, single-speaker Q&A mutex, gifts/reactions, moderation), scheduled group classes, auto start/advance/end | `services/orchestrator`, `apps/web/app/live-room`, `aoep_shared/live_room.py` |
 | Assessment & retention | Server-authoritative checkpoints (formative, summative, retention); accessibility format selection (audio/video/game/text); verified pass tokens; spaced-retrieval schedule; drive-mode caption overrides | `packages/shared/src/aoep_shared/assessment_policy.py`, `services/orchestrator` |
-| Course catalog (1,100+) | 118 live-class lessons, 948 Drive Mode topics (81 categories), 81 language courses, 30+ arcade games. Drive Mode topics are each over 30 minutes. Live-class slide counts vary (median 12) | `sample-curriculum/`, `aoep_shared/audio_courses.py`, `aoep_shared/audio_topic_data.py` |
+| Course catalog (1,100+) | 118 live-class lessons, 948 Drive Mode topics (81 categories), 81 language courses. Drive Mode topics are each over 30 minutes. Live-class slide counts vary (median 12) | `sample-curriculum/`, `aoep_shared/audio_courses.py`, `aoep_shared/audio_topic_data.py` |
 | My List | Bookmark courses for later (web + mobile); synced to identity service; ＋/✓ button on every course card; `/my-list` page | `apps/web/app/my-list`, `apps/web/app/components/BookmarkButton.tsx` |
 | Search | Netflix-style magnifying-glass search in nav (courses, games, settings); mobile SearchScreen; debounced 300ms, grouped results | `apps/web/app/components/NavSearchBox.tsx`, `apps/mobile/src/screens/SearchScreen.tsx` |
 | Kids Academy | Age-gated `/kids` with subject-based content filter (blocks AI/professional courses); cartoon SVG gradient artwork; per-subject emoji badges | `packages/shared/src/aoep_shared/learnable/index.py`, `apps/web/app/kids` |
 | Course artwork | Subject-aware poster system: arcade/kids → inline SVG cartoon gradients (offline, accurate); 50+ subject-specific Unsplash photos for all other courses | `apps/web/app/lib/courseArtwork.ts` |
-| Arcade (30+ games) | Jeopardy!, Kart Race, Creature Catch, Card Match, Uno Quiz, geometry and stocks canvases, Potion Lab, Zoo Safari, Reef Quest, Challenge the AI duels, and the other routes under `apps/web/app/arcade/` | `apps/web/app/arcade/` |
+| Arcade | Public `/arcade` is Vision Play only. The other game routes remain in the tree and are hidden | `apps/web/app/arcade/` |
+| Private voice enrollment | `/pvt/enrollment` stores consented readings on Vultr. After save, `/pvt/enrollment/hear` speaks one typed sentence in that recording through the cluster CosyVoice service | `apps/web/app/pvt/enrollment`, `services/speech` |
+| Course translations | Curriculum and identity read the private `course-translations/` prefix when its manifest is present. Until then they serve the small set baked into the image. The cluster mirror is a 256 MB emptyDir, so a new language is uploaded to the bucket and is not baked into a new image | `scripts/publish_translations.py`, `infra/k8s-vke/translations-bucket-vke.yaml`, `data/course_translations/` |
 | Bug reports → GitHub Issues | Floating 🐛 reporter with screenshot capture; auto-creates private (full) + public (redacted) GitHub Issues; screenshots stored and linked inline | `packages/shared/src/aoep_shared/bug_reports.py`, `services/memory` |
 | Careers & Jobs | With `JOBS_LIVE=1`, the live board is Indeed RSS, USAJobs, WeWorkRemotely, Jobspresso, RemoteOK, Remotive, and Arbeitnow. LinkedIn RapidAPI and the Indeed scraper stay in the code and are not called (the RapidAPI LinkedIn endpoint was shut down; the Indeed scraper returns 403). A RapidAPI key without `JOBS_LIVE` uses JSearch; Adzuna and a LinkedIn partner key are separate providers. "Also search on" deep-links to LinkedIn/Indeed/ZipRecruiter/Glassdoor | `packages/shared/src/aoep_shared/jobs.py`, `apps/web/app/jobs` |
 | Google Scholar | Academic publication search via RapidAPI; `/scholar/search` endpoint in curriculum service; 1-hour cache | `packages/shared/src/aoep_shared/scholar.py` |
@@ -1182,6 +1185,7 @@ distribute the `.xcarchive` via Xcode's Organizer (TestFlight / Ad Hoc). See
   compose, k8s HPA/PDB/anti-affinity/Ingress/Redis, load testing, and capacity
   math.
 - `infra/k8s-vke/` contains the Vultr Kubernetes Engine overlay and runbook.
+- Course translations live in the private `course-translations/` prefix on the Vultr bucket. Curriculum and identity mirror that prefix into a 256 MB emptyDir. The manifest is uploaded last. Without it, those services keep the small set baked into the image.
 - `infra/terraform/` contains AWS and Cloudflare skeletons.
 - `infra/k8s/` contains service, autoscaling, ingress, Redis, and kustomize files.
 
