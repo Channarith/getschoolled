@@ -97,6 +97,16 @@ def vultr_client_config() -> dict:
     return cfg
 
 
+def _object_missing(exc: Exception) -> bool:
+    """True only for a missing key. A checksum or permission error must stay visible."""
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
+    code = str((response.get("Error") or {}).get("Code") or "")
+    status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    return code in {"NoSuchKey", "404", "NotFound"} or status == 404
+
+
 def _audio_ext(content_type: str) -> str:
     ctype = (content_type or "").lower()
     if "webm" in ctype:
@@ -155,7 +165,22 @@ class BucketStore:
         return os.environ["OBJECT_STORE_BUCKET"].strip()
 
     def _put(self, client, bucket: str, key: str, body: bytes, content_type: str) -> None:
-        client.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
+        client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=body,
+            ContentLength=len(body),
+            ContentType=content_type,
+        )
+
+    def _read(self, client, bucket: str, key: str):
+        """Return the object, or None when that key is absent. Any other storage error is raised."""
+        try:
+            return client.get_object(Bucket=bucket, Key=key)
+        except Exception as exc:
+            if _object_missing(exc):
+                return None
+            raise
 
     def save(self, record: dict, audio: bytes, takes: dict[str, bytes] | None = None) -> dict:
         client = self._client()
@@ -186,11 +211,10 @@ class BucketStore:
         return dict(record)
 
     def _load(self, client, bucket: str, item_id: str) -> dict | None:
-        try:
-            raw = client.get_object(Bucket=bucket, Key=f"{PREFIX}/{item_id}/record.json")["Body"].read()
-            row = json.loads(raw.decode("utf-8"))
-        except Exception:
+        obj = self._read(client, bucket, f"{PREFIX}/{item_id}/record.json")
+        if obj is None:
             return None
+        row = json.loads(obj["Body"].read().decode("utf-8"))
         return row if isinstance(row, dict) else None
 
     def add_take(self, item_id: str, take_id: str, text: str, audio: bytes, content_type: str) -> dict | None:
@@ -233,7 +257,10 @@ class BucketStore:
                 key = item.get("Key") or ""
                 if not key.endswith("/record.json"):
                     continue
-                body = client.get_object(Bucket=bucket, Key=key)["Body"].read()
+                obj = self._read(client, bucket, key)
+                if obj is None:
+                    continue
+                body = obj["Body"].read()
                 try:
                     row = json.loads(body.decode("utf-8"))
                 except (UnicodeError, json.JSONDecodeError):
@@ -253,11 +280,9 @@ class BucketStore:
         bucket = self._bucket()
         obj = None
         for key in (f"{PREFIX}/{item_id}/audio", *(f"{PREFIX}/{item_id}/audio.{ext}" for ext in ("webm", "wav", "mp3", "m4a", "ogg", "bin"))):
-            try:
-                obj = client.get_object(Bucket=bucket, Key=key)
+            obj = self._read(client, bucket, key)
+            if obj is not None:
                 break
-            except Exception:
-                obj = None
         if obj is None:
             return None
         data = obj["Body"].read()
@@ -273,11 +298,9 @@ class BucketStore:
         keys = [f"{PREFIX}/{item_id}/takes/{take_id}"]
         keys.extend(f"{PREFIX}/{item_id}/takes/{take_id}.{ext}" for ext in ("webm", "wav", "mp3", "m4a", "ogg", "bin"))
         for key in keys:
-            try:
-                obj = client.get_object(Bucket=bucket, Key=key)
+            obj = self._read(client, bucket, key)
+            if obj is not None:
                 break
-            except Exception:
-                obj = None
         if obj is None:
             return None
         data = obj["Body"].read()
@@ -290,15 +313,15 @@ class BucketStore:
         client = self._client()
         bucket = self._bucket()
         key = f"{PREFIX}/{item_id}/record.json"
-        try:
-            raw = client.get_object(Bucket=bucket, Key=key)["Body"].read()
-            row = json.loads(raw.decode("utf-8"))
-        except Exception:
+        obj = self._read(client, bucket, key)
+        if obj is None:
             return None
+        row = json.loads(obj["Body"].read().decode("utf-8"))
         if not isinstance(row, dict):
             return None
         row["use_on_website"] = bool(use_on_website)
-        client.put_object(Bucket=bucket, Key=key, Body=json.dumps(row).encode("utf-8"), ContentType="application/json")
+        payload = json.dumps(row).encode("utf-8")
+        self._put(client, bucket, key, payload, "application/json")
         return row
 
 
@@ -422,14 +445,14 @@ def _public(row: dict) -> dict:
     }
 
 
-def _storage_error(exc: Exception) -> HTTPException:
+def _storage_error(exc: Exception, action: str = "saved") -> HTTPException:
     """500, not 503: the ingress replaces 502/503/504 with an HTML page, so the form never sees the reason."""
-    logger.exception("voice enrollment recording was not stored")
+    logger.exception("voice enrollment storage failed (%s)", action)
     text = " ".join(str(exc).split())
     text = re.sub(r"(?i)(secret|password|token|aws_secret_access_key)[=:]\s*\S+", r"\1", text)
     text = re.sub(r"\b[A-Za-z0-9/+]{24,}\b", "[redacted]", text)
     reason = f"{type(exc).__name__}: {text[:160]}".strip()
-    return HTTPException(status_code=500, detail=f"the recording could not be saved ({reason})")
+    return HTTPException(status_code=500, detail=f"the recording could not be {action} ({reason})")
 
 
 def install(app, require_admin) -> None:
@@ -513,14 +536,17 @@ def install(app, require_admin) -> None:
         try:
             rows = get_store(app).list_records()
         except Exception as exc:
-            raise HTTPException(status_code=503, detail="the recordings could not be listed") from exc
+            raise _storage_error(exc, "listed") from exc
         return {"people": [_public(row) for row in rows]}
 
     @app.get("/pvt/voice-consent/{item_id}/audio")
     def voice_consent_audio(item_id: str, _acct=Depends(require_admin)) -> Response:
         if not _ID.match(item_id):
             raise HTTPException(status_code=404, detail="no such recording")
-        found = get_store(app).audio_of(item_id)
+        try:
+            found = get_store(app).audio_of(item_id)
+        except Exception as exc:
+            raise _storage_error(exc, "played") from exc
         if found is None:
             raise HTTPException(status_code=404, detail="no such recording")
         data, content_type = found
@@ -530,7 +556,10 @@ def install(app, require_admin) -> None:
     def voice_consent_take(item_id: str, take_id: str, _acct=Depends(require_admin)) -> Response:
         if not _ID.match(item_id) or not _TAKE.match(take_id):
             raise HTTPException(status_code=404, detail="no such recording")
-        found = get_store(app).take_of(item_id, take_id)
+        try:
+            found = get_store(app).take_of(item_id, take_id)
+        except Exception as exc:
+            raise _storage_error(exc, "played") from exc
         if found is None:
             raise HTTPException(status_code=404, detail="no such recording")
         data, content_type = found
@@ -542,7 +571,10 @@ def install(app, require_admin) -> None:
             raise HTTPException(status_code=404, detail="no such recording")
         if "use_on_website" not in body:
             raise HTTPException(status_code=422, detail="use_on_website is required")
-        row = get_store(app).decide(item_id, bool(body.get("use_on_website")))
+        try:
+            row = get_store(app).decide(item_id, bool(body.get("use_on_website")))
+        except Exception as exc:
+            raise _storage_error(exc, "updated") from exc
         if row is None:
             raise HTTPException(status_code=404, detail="no such recording")
         return _public(row)
