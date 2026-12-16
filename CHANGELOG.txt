@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-16 - v0.97.112 - The README matches the shipped site: public arcade is Vision Play only, enrollment has a hear page, and course translations stay on the small baked set until the private bucket manifest is published.
 - 2026-12-16 - v0.97.111 - After the readings are saved, a new page speaks a sentence in that recording. CosyVoice stays running on the GPU pool so the page can reach it.
 - 2026-12-16 - v0.97.110 - The arcade shows only machine vision. Salareen Worlds, professional scenarios, and the rest of the games catalog stay hidden.
 - 2026-12-15 - v0.97.109 - After a person records, they can type an English sentence, pick a language, and hear their recording speak the translation.
