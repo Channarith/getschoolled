@@ -29,12 +29,11 @@ import {
 } from "./i18n-strings";
 import { getMe, getToken, setAccountLanguage } from "./api";
 import { englishVariety, englishVoiceForLocale, varyEnglish } from "./englishVariety";
-import { catalogVoiceForLanguage } from "./voiceLanguage";
+import { catalogVoiceForLanguage, chooseProfileLocale, initialLocale, localeFromVoiceId, sameFamily, uiLocaleForVoiceLocale } from "./voiceLanguage";
 import { setServerVoice } from "./tts";
 import { setTrainingLocale, trainingLocaleFromUi } from "./trainingLocale";
 import { getVoicePrefs, setVoicePrefs } from "./voicePrefs";
 import { explicitEdgeVoice } from "./cloneVoice";
-import { initialLocale } from "./voiceLanguage";
 
 const DEFAULT_LOCALE: Locale = "en";
 const STORAGE_KEY = "aiclassroom.locale.v1";
@@ -142,33 +141,36 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Adopt the signed-in learner's saved language so their course/UI appears in
-  // their language on ANY device. An explicit on-device pick (localStorage) is
-  // respected; otherwise the account preference wins over the browser guess.
+  // The profile voice's language wins over a stale browser locale. An explicit
+  // saved voice (edge id) still wins over the account. Same-language accents
+  // such as en-GB stay when the account only stored "en".
   const adoptedRef = useRef(false);
+  const profileTicket = useRef(0);
   useEffect(() => {
     if (adoptedRef.current || typeof window === "undefined" || !getToken()) return;
     adoptedRef.current = true;
-    try {
-      const stored = window.localStorage.getItem(STORAGE_KEY);
-      if (stored && isSupported(stored)) return; // device pick wins
-    } catch {
-      /* ignore */
-    }
+    const ticket = ++profileTicket.current;
     let alive = true;
     void getMe()
       .then((acct) => {
-        const prefRaw = (acct.preferred_language || "").toLowerCase().replace(/_/g, "-");
-        const variety = englishVariety(prefRaw);
-        const pref = (
-          prefRaw === "yue" || prefRaw.startsWith("yue-") ||
-          prefRaw === "zh-hk" || prefRaw.startsWith("zh-hk") ||
-          prefRaw === "zh-mo" || prefRaw.startsWith("zh-mo")
-        ) ? "yue" : (variety || prefRaw.split("-")[0]);
-        if (alive && pref && isSupported(pref)) {
-          setLocaleState(pref);
-          followEnglishVoice(pref);
-          try { window.localStorage.setItem(STORAGE_KEY, pref); } catch { /* ignore */ }
+        if (!alive || ticket !== profileTicket.current) return;
+        let stored = "";
+        try { stored = window.localStorage.getItem(STORAGE_KEY) || ""; } catch { /* ignore */ }
+        const edgeId = explicitEdgeVoice();
+        const next = chooseProfileLocale({
+          edgeLocale: edgeId ? localeFromVoiceId(edgeId) : "",
+          accountLanguage: acct.preferred_language || "",
+          storedLocale: stored,
+          supported: LOCALES,
+        });
+        if (!next || !isSupported(next)) return;
+        setLocaleState(next);
+        followEnglishVoice(next);
+        try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* ignore */ }
+        setTrainingLocale(trainingLocaleFromUi(next));
+        const accountNow = uiLocaleForVoiceLocale(acct.preferred_language || "", LOCALES);
+        if (edgeId && !sameFamily(accountNow, next)) {
+          void setAccountLanguage(next).catch(() => { /* offline */ });
         }
       })
       .catch(() => { /* signed out / offline: keep the device locale */ });
@@ -184,6 +186,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
 
   const setLocale = useCallback((next: Locale) => {
     if (!isSupported(next)) return;
+    profileTicket.current += 1;
     setLocaleState(next);
     try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* ignore */ }
     // Drive Mode / audio lessons follow the same profile language — one picker.

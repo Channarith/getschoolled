@@ -3193,3 +3193,179 @@ a:focus-visible {
 
 .dn-anon-offline { margin: 14px auto 0; max-width: 28rem; text-align: center; font-size: 0.95rem; color: var(--gold-text, #7a5c0f); }
 .dn-anon-offline[hidden] { display: none; }
+
+/* Futuristic class chrome. The header stays the site header; this only
+   restyles the class surfaces that opt in with .sala-class-stage. */
+.sala-class-stage {
+  position: relative;
+  --bg: #0a1628;
+  --panel: rgba(15, 31, 56, 0.78);
+  --panel-2: rgba(20, 37, 68, 0.86);
+  --accent: #d4af37;
+  --accent-ink: #0a1628;
+  --accent-2: #67e8f9;
+  --text: #f3efe4;
+  --muted: #c5d0e4;
+  --border: rgba(212, 175, 55, 0.55);
+  color: #f3efe4;
+}
+.sala-class-venue {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: #0a1628;
+  background-position: center 42%;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+body:has(.sala-class-stage) .site-main {
+  position: relative;
+  z-index: 1;
+}
+body:has(.sala-class-stage) .site-footer {
+  position: relative;
+  z-index: 2;
+  background: #0a1628;
+}
+.sala-class-stage > :not(.sala-class-venue) {
+  position: relative;
+  z-index: 1;
+}
+.sala-class-stage .card,
+.sala-class-stage .slide {
+  background: rgba(10, 22, 40, 0.62);
+  color: #f4fbff;
+  border: 1px solid rgba(212, 175, 55, 0.82);
+  box-shadow: 0 0 0 1px rgba(103, 232, 249, 0.16), 0 18px 48px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.sala-class-stage h1,
+.sala-class-stage .slide h2 {
+  color: #d4af37;
+}
+.sala-class-stage .muted {
+  color: #c5d0e4;
+}
+.sala-class-stage a {
+  color: #67e8f9;
+}
+
+/* Sala's split brain. Left cyan = logic, right gold/magenta = create.
+   Sparks run while data-speaking="1". Do not remove; see sala-animated-brain. */
+.sala-synapse-brain {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.sala-synapse-brain__photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 38%;
+  opacity: 0.95;
+  filter: saturate(1.28) contrast(1.06);
+}
+.sala-synapse-brain__sparks {
+  position: absolute;
+  inset: 4% 2%;
+  width: 96%;
+  height: 92%;
+  overflow: visible;
+}
+.sala-synapse-brain__spark {
+  fill: none;
+  stroke-linecap: round;
+  animation: salaSynapse var(--spark-dur, 2.6s) linear infinite;
+  animation-delay: var(--spark-delay, 0s);
+  opacity: 0.55;
+}
+.sala-synapse-brain__spark--rev,
+.sala-synapse-brain__traveler--rev {
+  animation-direction: reverse;
+}
+.sala-synapse-brain__spark--logic {
+  filter: drop-shadow(0 0 3px #67e8f9);
+}
+.sala-synapse-brain__spark--create {
+  filter: drop-shadow(0 0 3px #e879f9);
+}
+.sala-synapse-brain__node,
+.sala-synapse-brain__bolt {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: salaSynapsePulse 1.6s ease-in-out infinite;
+  animation-delay: var(--spark-delay, 0s);
+}
+.sala-synapse-brain__bolt {
+  animation-name: salaSynapseFire;
+  animation-duration: 1.7s;
+}
+.sala-synapse-brain__traveler {
+  offset-distance: 0%;
+  animation: salaSynapseTravel var(--spark-dur, 2.6s) linear infinite;
+  animation-delay: var(--spark-delay, 0s);
+  opacity: 0.72;
+}
+.sala-synapse-brain[data-speaking="1"] .sala-synapse-brain__photo {
+  animation: salaSynapseGlow 0.7s ease-in-out infinite;
+}
+.sala-synapse-brain[data-speaking="1"] .sala-synapse-brain__spark {
+  animation-duration: calc(var(--spark-dur, 2.6s) * 0.32);
+  opacity: 1;
+}
+.sala-synapse-brain[data-speaking="1"] .sala-synapse-brain__node,
+.sala-synapse-brain[data-speaking="1"] .sala-synapse-brain__bolt,
+.sala-synapse-brain[data-speaking="1"] .sala-synapse-brain__traveler {
+  animation-duration: calc(var(--spark-dur, 2.6s) * 0.38);
+  opacity: 1;
+}
+.sala-synapse-brain--peek {
+  inset: auto;
+  left: 0;
+  top: 50%;
+  width: 168px;
+  height: 118px;
+  transform: translate(-18px, -58%);
+  z-index: 0;
+  border-radius: 24px;
+}
+@keyframes salaSynapse {
+  to { stroke-dashoffset: -56; }
+}
+@keyframes salaSynapseGlow {
+  0%, 100% { filter: saturate(1.05) brightness(0.96); }
+  50% { filter: saturate(1.45) brightness(1.18); }
+}
+@keyframes salaSynapsePulse {
+  0%, 100% { opacity: 0.35; }
+  45% { opacity: 1; }
+}
+@keyframes salaSynapseFire {
+  0% { opacity: 0.15; transform: scale(0.45); }
+  28% { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 0.05; transform: scale(1.9); }
+}
+@keyframes salaSynapseTravel {
+  to { offset-distance: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sala-synapse-brain__spark,
+  .sala-synapse-brain__photo,
+  .sala-synapse-brain__node,
+  .sala-synapse-brain__bolt,
+  .sala-synapse-brain__traveler {
+    animation: none;
+  }
+  .sala-synapse-brain__photo { opacity: 0.95; }
+  .sala-synapse-brain__spark,
+  .sala-synapse-brain__node,
+  .sala-synapse-brain__bolt,
+  .sala-synapse-brain__traveler { opacity: 0.8; }
+  .sala-synapse-brain__traveler { offset-distance: 42%; }
+}

@@ -53,8 +53,14 @@ import { LiveKitAudio, LiveKitVideoTile, useLiveKitRoom } from "../../components
 import { useLiveRoomSocket } from "../../lib/liveRoomSocket";
 import Whiteboard, { type WhiteboardStroke } from "./Whiteboard";
 import AvatarImage from "../../components/AvatarImage";
+import SalaSynapseBrain from "../../components/SalaSynapseBrain";
+import SalaTalkingMascot from "../../components/SalaTalkingMascot";
+import ClassVenue from "../../components/ClassVenue";
+import { venueBackground, venueThemeForCourse, type VenueTheme } from "../../lib/venueArt";
+import { explicitEdgeVoice } from "../../lib/cloneVoice";
+import { chooseProfileLocale, localeFromVoiceId } from "../../lib/voiceLanguage";
 import { readLocalAvatarId } from "../../lib/avatars";
-import { useT } from "../../lib/i18n";
+import { LOCALES, useT } from "../../lib/i18n";
 import { buildNarrationSpeakOptions } from "../../lib/narrationTts";
 import { speakNaturally, cancelSpeech } from "../../lib/tts";
 import { resumeSharedAudioContext, unlockWebAudio } from "../../lib/webAudioUnlock";
@@ -407,6 +413,7 @@ function ParticipantTile({
   showAdminProfile,
   presenceFaceCount,
   aiHost = true,
+  venueTheme = "lesson",
 }: {
   p: LiveParticipant;
   large?: boolean;
@@ -437,10 +444,14 @@ function ParticipantTile({
   presenceFaceCount?: number;
   /** False when a person teaches this class, so the host tile must never show Sala. */
   aiHost?: boolean;
+  /** Lesson plate, or the driving / food-safety plate when that course is open. */
+  venueTheme?: VenueTheme;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [captionsOn, setCaptionsOn] = useState(false);
+  const { locale } = useT();
+  const venue = venueBackground(locale, venueTheme);
   const isHost = p.role === "host";
 
   useEffect(() => {
@@ -479,7 +490,7 @@ function ParticipantTile({
         // glow instead of a loud full-saturation blue→teal billboard, so the
         // presenter reads as a professional broadcast studio on the warm page.
         background: isHost
-          ? "radial-gradient(130% 105% at 50% -12%, color-mix(in srgb, var(--accent) 32%, #2a2040) 0%, #1b1528 66%)"
+          ? venue
           : "color-mix(in srgb, var(--accent) 6%, var(--panel))",
         border: hasFloor
           ? "2px solid var(--accent-2)"
@@ -543,23 +554,30 @@ function ParticipantTile({
             >
               <div
                 style={{
-                  width: 104,
-                  height: 104,
-                  borderRadius: 999,
+                  position: "relative",
+                  width: "100%",
+                  height: 168,
                   display: "flex",
-                  alignItems: "center",
+                  alignItems: "flex-end",
                   justifyContent: "center",
-                  fontSize: 50,
-                  background: "radial-gradient(120% 120% at 50% 20%, color-mix(in srgb, var(--accent-2) 42%, #241b34) 0%, #241b34 100%)",
-                  border: "1px solid rgba(255,255,255,0.22)",
-                  boxShadow: "0 14px 34px rgba(0,0,0,0.38)",
                 }}
               >
-                <AvatarImage
-                  avatarId={aiHost ? "ai-host" : (p.avatar_id || "logo")}
-                  size={72}
-                  alt={aiHost ? "Sala" : p.name}
-                />
+                {aiHost ? (
+                  <>
+                    <SalaSynapseBrain />
+                    <SalaTalkingMascot
+                      language={locale}
+                      alt="Sala"
+                      style={{ position: "relative", zIndex: 2, height: "96%" }}
+                    />
+                  </>
+                ) : (
+                  <AvatarImage
+                    avatarId={p.avatar_id || "logo"}
+                    size={72}
+                    alt={p.name}
+                  />
+                )}
               </div>
               <div style={{ color: "#fff", fontWeight: 700, fontSize: 16 }}>
                 {aiHost ? "Sala" : p.name}
@@ -574,8 +592,9 @@ function ParticipantTile({
               flex: "1 1 220px",
               minWidth: 0,
               borderRadius: fullscreen ? 24 : 18,
-              background: "#fbf9f4",
-              color: "#1b1528",
+              background: "linear-gradient(180deg, rgba(10,22,40,0.78), rgba(11,16,32,0.9))",
+              border: "1px solid rgba(212,175,55,0.85)",
+              color: "#f4fbff",
               display: "flex",
               flexDirection: "column",
               justifyContent: "center",
@@ -591,7 +610,7 @@ function ParticipantTile({
                 fontWeight: 700,
                 textTransform: "uppercase",
                 letterSpacing: 0.8,
-                color: "#8a6d1f",
+                color: "#d4af37",
               }}
             >
               Slide {slide.index + 1}
@@ -653,7 +672,7 @@ function ParticipantTile({
                 style={{
                   fontSize: fullscreen ? "clamp(19px, 3.4vw, 42px)" : large ? 15 : 13,
                   lineHeight: fullscreen ? 1.4 : 1.55,
-                  color: "#443b52",
+                  color: "#dbe7f5",
                   overflowWrap: "anywhere",
                   maxWidth: fullscreen ? "30em" : undefined,
                 }}
@@ -676,8 +695,17 @@ function ParticipantTile({
             color: isHost ? "rgba(255,255,255,0.95)" : "var(--muted)",
           }}
         >
-          {isHost ? (
-            <AvatarImage avatarId={aiHost ? "ai-host" : (p.avatar_id || "logo")} size={large ? 96 : 64} alt={p.name} />
+          {isHost && aiHost ? (
+            <div style={{ position: "relative", width: large ? 220 : 140, height: large ? 160 : 100 }}>
+              <SalaSynapseBrain />
+              <SalaTalkingMascot
+                language={locale}
+                alt="Sala"
+                style={{ position: "relative", zIndex: 2, height: "96%" }}
+              />
+            </div>
+          ) : isHost ? (
+            <AvatarImage avatarId={p.avatar_id || "logo"} size={large ? 96 : 64} alt={p.name} />
           ) : (
             <AvatarImage avatarId={p.avatar_id || "initials"} size={large ? 96 : 64} alt={p.name} />
           )}
@@ -832,7 +860,7 @@ function ParticipantTile({
 
 export default function LiveRoomPage({ params }: { params: { roomId: string } }) {
   const roomId = decodeURIComponent(params.roomId);
-  const { locale } = useT();
+  const { locale, setLocale } = useT();
   const [displayName, setDisplayName] = useState("");
   const [joinInfo, setJoinInfo] = useState<LiveRoomJoin | null>(null);
   const [room, setRoom] = useState<LiveRoomState | null>(null);
@@ -1082,7 +1110,8 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
   }, [room]);
   // The voice menu sets the app language. A participant record from join can
   // still say English after that pick, so the menu wins.
-  const narrationLocale = locale || me?.language || "en";
+  // The profile voice sets locale. A join record must not override it.
+  const narrationLocale = locale;
   const [localizedLesson, setLocalizedLesson] = useState<{
     index: number;
     title: string;
@@ -1476,7 +1505,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
     screenShareStreamRef.current = null;
   }, []);
 
-  async function handleJoin(nameOverride?: string, accountId?: string) {
+  async function handleJoin(nameOverride?: string, accountId?: string, languageOverride?: string) {
     const name = (nameOverride ?? displayName).trim();
     if (!name) {
       setError("Enter your name to join.");
@@ -1508,7 +1537,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
         || ""
       ).trim();
       const avatarId = readLocalAvatarId();
-      const info = await joinLiveRoom(roomId, name, identity || fallbackIdentity, locale, profile ? {
+      const info = await joinLiveRoom(roomId, name, identity || fallbackIdentity, languageOverride || locale, profile ? {
         studentId: profile.studentId,
         readinessScore: profile.readinessScore,
         readinessBand: profile.readinessBand,
@@ -1559,10 +1588,21 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       .then((acct) => {
         // Platform admin (admin@salareen.com) can moderate/close/delete ANY room.
         if (acct.is_admin) setIsPlatformAdmin(true);
+        let storedLocale = "";
+        try { storedLocale = window.localStorage.getItem("aiclassroom.locale.v1") || ""; } catch { /* ignore */ }
+        const edgeId = explicitEdgeVoice();
+        const profileLang = chooseProfileLocale({
+          edgeLocale: edgeId ? localeFromVoiceId(edgeId) : "",
+          accountLanguage: acct.preferred_language || "",
+          storedLocale,
+          supported: LOCALES,
+        });
+        const speak = profileLang || locale;
+        if (profileLang && profileLang !== locale) setLocale(profileLang as typeof locale);
         const name = (acct.display_name || "").trim();
         if (name) {
           setDisplayName(name);
-          void handleJoin(name, acct.id);
+          void handleJoin(name, acct.id, speak);
         } else {
           autoJoinedRef.current = false; // no profile name -> show the prompt
         }
@@ -2713,18 +2753,18 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
     textDecoration: "none",
   };
 
+  const classVenueTheme = venueThemeForCourse(room?.lesson_id);
   return (
     <main
+      className="sala-class-stage"
       style={{
         minHeight: "100dvh",
-        // Design A "calm studio": a warm cream page with a faint gold wash rather
-        // than a cool blue tint, so the room matches the mockup palette.
-        background:
-          "linear-gradient(180deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 90%, " + STUDIO_GOLD + ") 100%)",
-        color: "var(--text)",
+        background: "#0a1628",
+        color: "#f3efe4",
         padding: "12px 16px 24px",
       }}
     >
+      <ClassVenue locale={locale} theme={classVenueTheme} />
       {!lightingReady && (
         <div style={{ maxWidth: 560, margin: "24px auto" }}>
           <CameraLightingScreener
@@ -2761,7 +2801,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
       {lightingReady && room?.status === "ended" && (
         <ClassCompleteOverlay
           onDone={excuseFromClass}
-          primaryLang={me?.language || locale}
+          primaryLang={locale}
           exitLabel={isSolo ? "Live Class" : "Group Classes"}
         />
       )}
@@ -3318,6 +3358,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
                 ) : null}
                 {!whiteboardOn && (
                 <ParticipantTile
+                  venueTheme={classVenueTheme}
                   p={host}
                   large
                   fill
@@ -3574,6 +3615,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
                 style={{ position: "relative", minHeight: isSolo ? 420 : 220 }}
               >
                 <ParticipantTile
+                  venueTheme={classVenueTheme}
                   p={p}
                   showAdminProfile={canModerate}
                   fill
@@ -3743,6 +3785,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
                         }}
                       >
                         <ParticipantTile
+                          venueTheme={classVenueTheme}
                           p={p}
                           showAdminProfile={canModerate}
                           fill
@@ -3964,6 +4007,7 @@ export default function LiveRoomPage({ params }: { params: { roomId: string } })
               }}
             >
               <ParticipantTile
+                venueTheme={classVenueTheme}
                 p={me}
                 fill
                 localStream={cameraOn ? localStream : null}

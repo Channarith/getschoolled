@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  catalogVoiceForLanguage, initialLocale, languageFamily, languageForGroup, languageForVoice, localeFromVoiceId, sameFamily, uiLocaleForVoiceLocale,
+  catalogVoiceForLanguage, chooseProfileLocale, initialLocale, languageFamily, languageForGroup, languageForVoice, localeFromVoiceId, sameFamily, uiLocaleForVoiceLocale,
 } from "../../app/lib/voiceLanguage.ts";
 import { groupKeyForVoice } from "../../app/lib/voicePicker.ts";
 
@@ -82,6 +82,16 @@ test("start-up: a deliberate voice beats the stored language, which beats the br
   assert.equal(f({ storedLocale: "en", edgeVoiceId: "en-GB-SoniaNeural" }), "en-GB");
   assert.equal(f({ storedLocale: "xx", browserLocale: "zz" }), "en", "unsupported values fall back");
   assert.equal(f({ edgeVoiceId: "eu-ES-AinhoaNeural", storedLocale: "fr" }), "fr", "a voice in a language the app has no locale for keeps the stored language");
+});
+
+test("class language follows the profile voice, not a stale browser locale", () => {
+  const f = (o) => chooseProfileLocale({ edgeLocale: "", accountLanguage: "", storedLocale: "", supported: SUPPORTED, ...o });
+  assert.equal(f({ edgeLocale: "km-KH-SreymomNeural", accountLanguage: "en", storedLocale: "en" }), "km");
+  assert.equal(f({ accountLanguage: "km", storedLocale: "en" }), "km", "the account voice language beats a stored English locale");
+  assert.equal(f({ accountLanguage: "en", storedLocale: "en-GB" }), "en-GB", "a same-language accent stays");
+  assert.equal(f({ accountLanguage: "", storedLocale: "fr" }), "", "no profile language leaves the caller on its own");
+  assert.equal(f({ accountLanguage: "es-419", storedLocale: "en" }), "es");
+  assert.equal(f({ accountLanguage: "zh-HK" }), "yue");
 });
 
 test("a saved voice is used only when it speaks the lesson language", () => {

@@ -73,6 +73,8 @@ import {
 import SignInToUse from "../components/SignInToUse";
 import { FullCourseLinks } from "../components/FullCourseLinks";
 import AiPresenter from "../components/AiPresenter";
+import ClassVenue from "../components/ClassVenue";
+import { venueThemeForCourse } from "../lib/venueArt";
 import AssessmentCheckpointPanel from "../components/AssessmentCheckpointPanel";
 import CourseStoryboardPlayer from "../components/CourseStoryboardPlayer";
 import ModalityMixScore, { modalityLabel } from "../components/ModalityMixScore";
@@ -1090,7 +1092,8 @@ export default function ClassPage() {
   const slideCopy = slide && localizedSlide?.index === slide.index ? localizedSlide : null;
 
   return (
-    <main className="container">
+    <main className="container sala-class-stage">
+      <ClassVenue locale={locale} theme={venueThemeForCourse(view?.lesson.lesson_id || lessonId)} />
       {adBreak && (
         <VideoAdBreak
           adBreak={adBreak}
@@ -1099,7 +1102,7 @@ export default function ClassPage() {
           onDone={onAdDone}
         />
       )}
-      <h1>Live Class</h1>
+      <h1>{t("class.title")}</h1>
       {!view && <FullCourseLinks />}
       {disclosure && (
         <div className="card" style={{ borderColor: "#6ea8fe" }}>
@@ -1189,23 +1192,6 @@ export default function ClassPage() {
           {xaiVoiceHint ? (
             <p className="muted" style={{ margin: "8px 0 0", fontSize: 12 }}>{xaiVoiceHint}</p>
           ) : null}
-          <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid #e2e8f0", display: "flex", flexWrap: "wrap", gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span className="muted" style={{ fontSize: 13 }}>Are you a teacher?</span>
-              <a href="/group-classes?tab=teach" style={{
-                background: "#059669", color: "#fff", borderRadius: 8,
-                padding: "7px 16px", fontSize: 13, fontWeight: 700, textDecoration: "none",
-              }}>
-                👤 1-on-1 Private Lesson
-              </a>
-              <a href="/group-classes?tab=teach" style={{
-                background: "#6366f1", color: "#fff", borderRadius: 8,
-                padding: "7px 16px", fontSize: 13, fontWeight: 700, textDecoration: "none",
-              }}>
-                👥 Teach a Group Class
-              </a>
-            </div>
-          </div>
         </div>
       )}
 
@@ -1216,6 +1202,8 @@ export default function ClassPage() {
             name="Salareen AI Instructor"
             persona={disclosure?.line?.match(/persona:?\s*([a-z]+)/i)?.[1]}
             caption={captionsOn ? (spokenText || `${slideCopy?.title || slide.title}. ${slideCopy?.narration || slideCopy?.body || slide.narration || slide.body}`) : ""}
+            speech={spokenText || `${slideCopy?.title || slide.title}. ${slideCopy?.narration || slideCopy?.body || slide.narration || slide.body}`}
+            language={locale}
             live
             muted={!speakAnswers}
             onToggleMute={() => {
@@ -1294,9 +1282,10 @@ export default function ClassPage() {
             <div style={{
               position: "sticky",
               bottom: 0,
-              background: "rgba(255,255,255,0.97)",
+              background: "rgba(10,22,40,0.88)",
               backdropFilter: "blur(8px)",
-              borderTop: "1px solid #e2e8f0",
+              borderTop: "1px solid rgba(212,175,55,0.55)",
+              color: "#f4fbff",
               margin: "0 -20px -20px",
               padding: "12px 20px",
               display: "flex",
