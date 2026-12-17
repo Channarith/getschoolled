@@ -22,6 +22,9 @@ import {
 import { cleanReturnSearch, gateForEntitlement, paymentReturn } from "../lib/courseGate.mjs";
 import { US_STATES, canStartCheckout } from "../lib/purchaseView.mjs";
 import { courseStudioFrameSrc, type PublicCourseId } from "../lib/courseStudio";
+import { useT } from "../lib/i18n";
+import { venueThemeForCourse } from "../lib/venueArt";
+import ClassVenue from "./ClassVenue";
 import { CourseStudioFrame } from "./CourseStudioFrame";
 
 type Gate = "loading" | "signedout" | "pay" | "confirming" | "identity" | "full";
@@ -43,6 +46,8 @@ export function CourseClassGate({
   title: string;
   demoHref?: string;
 }) {
+  const { locale } = useT();
+  const theme = venueThemeForCourse(courseId);
   const [gate, setGate] = useState<Gate>("loading");
   const [studentId, setStudentId] = useState("");
   const [offer, setOffer] = useState<CourseOffer | null>(null);
@@ -226,7 +231,8 @@ export function CourseClassGate({
   }
 
   return (
-    <main className="course-stage">
+    <main className="course-stage sala-class-stage">
+      <ClassVenue locale={locale} theme={theme} />
       <CourseStudioFrame
         fill
         clean

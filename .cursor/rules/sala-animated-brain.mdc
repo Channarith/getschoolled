@@ -1,0 +1,16 @@
+---
+description: Keep Sala's split-color brain and the animated synapses that fire while she talks.
+alwaysApply: true
+---
+
+# Sala's animated brain
+
+Sala's teaching presence includes a split-color brain behind the stone mascot. Keep it on every surface where Sala is shown as the teacher: the live class presenter, the live-room AI host, and the On the Go avatar.
+
+- Viewer's left hemisphere is logical: electric cyan.
+- Viewer's right hemisphere is creative: gold, amber, and magenta.
+- The brain stays visible around the mascot. The mascot is the sandstone child with open eyes and a smile that shows teeth (`/mascots/talk/rest.png` or the gold cutout). Do not swap the story-page teacher illustration or a cartoon stand-in into these tiles.
+- Synapses animate while Sala is speaking. Speaking state comes from `subscribeSalaSpeaking` in `apps/web/app/lib/tts.ts` (set when `speakNaturally` starts, cleared when that utterance ends or `cancelSpeech` runs) and from an explicit `speaking` prop when a surface already tracks it.
+- The component is `apps/web/app/components/SalaSynapseBrain.tsx`. The class is `.sala-synapse-brain` with `data-speaking="1"` while she talks and `data-sala-brain` so tests can find it. Do not delete the component, the photo `/mascots/brain-logic-create.jpg`, the keyframes `salaSynapse` / `salaSynapseGlow`, or the wiring in `AiPresenter`, the live-room host tile, and `OnTheGoAvatar`.
+- `prefers-reduced-motion` may hold the sparks still. It must not remove the brain.
+- Do not print landmark names on the classroom. Language labels stay. Venue art, when used, comes from `venueArt()` with no caption.

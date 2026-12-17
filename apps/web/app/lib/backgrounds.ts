@@ -36,8 +36,8 @@ const snow = (c: string) => svg(`<g fill='${c}'><circle cx='10' cy='10' r='2'/><
 const leaves = (c: string) => svg(`<path d='M8 24C8 14 18 8 28 8 28 18 18 24 8 24z' fill='${c}'/>`, 48, 48);
 const network = (c: string) => svg(`<g stroke='${c}' stroke-width='1' fill='${c}'><line x1='10' y1='10' x2='50' y2='30'/><line x1='50' y1='30' x2='20' y2='55'/><line x1='10' y1='10' x2='20' y2='55'/><circle cx='10' cy='10' r='3'/><circle cx='50' cy='30' r='3'/><circle cx='20' cy='55' r='3'/></g>`, 70, 70);
 const sparkle = (c: string) => svg(`<g fill='${c}'><path d='M20 6l2 8 8 2-8 2-2 8-2-8-8-2 8-2z'/><circle cx='44' cy='44' r='2'/><circle cx='48' cy='12' r='1.5'/></g>`, 60, 60);
-// Sparse neural-network constellation (nodes + edges) — reads as "AI".
-const neural = (c: string) => svg(`<g fill='none' stroke='${c}' stroke-width='1'><line x1='18' y1='24' x2='60' y2='40'/><line x1='60' y1='40' x2='40' y2='84'/><line x1='60' y1='40' x2='104' y2='70'/><line x1='40' y1='84' x2='96' y2='104'/><line x1='18' y1='24' x2='40' y2='84'/></g><g fill='${c}'><circle cx='18' cy='24' r='2.4'/><circle cx='60' cy='40' r='2.8'/><circle cx='40' cy='84' r='2.4'/><circle cx='104' cy='70' r='2.4'/><circle cx='96' cy='104' r='2.4'/></g>`, 120, 120);
+// Split brain: cyan logic on the viewer's left, gold and magenta create on the right.
+const splitNeural = () => svg(`<g fill='none' stroke-width='1.3'><g stroke='#22d3ee'><line x1='16' y1='28' x2='52' y2='46'/><line x1='52' y1='46' x2='34' y2='96'/><line x1='16' y1='28' x2='34' y2='96'/></g><g stroke='#e8a04a'><line x1='86' y1='40' x2='124' y2='24'/><line x1='86' y1='40' x2='118' y2='88'/></g><g stroke='#e879f9'><line x1='124' y1='24' x2='118' y2='88'/></g></g><g><circle cx='16' cy='28' r='2.8' fill='#67e8f9'/><circle cx='52' cy='46' r='3.1' fill='#22d3ee'/><circle cx='34' cy='96' r='2.6' fill='#67e8f9'/><circle cx='86' cy='40' r='3.1' fill='#f5d78a'/><circle cx='124' cy='24' r='2.6' fill='#e8a04a'/><circle cx='118' cy='88' r='2.8' fill='#e879f9'/></g>`, 150, 120);
 
 // Quick CSS builders.
 const lin = (deg: number, ...c: string[]) => `linear-gradient(${deg}deg, ${c.join(", ")})`;
@@ -47,11 +47,10 @@ const pat = (svgUrl: string, base: string) => `${svgUrl}, ${base}`;
 
 export const BACKGROUNDS: Background[] = [
   // -------------------- brand / default -------------------- //
-  // On-theme AI-education backdrop: warm cream with soft gold + plum glows and a
-  // subtle gold neural-network constellation. Matches the light site theme and
-  // the Our Story page; the site default so the platform feels cohesive.
+  // Warm cream with a split brain constellation: cyan on the left, gold and
+  // magenta on the right, matching Sala's teaching brain.
   { id: "ai-campus", name: "AI Campus", category: "minimal", kind: "css",
-    css: `${neural("rgba(176,128,58,.16)")}, radial-gradient(1100px 720px at 15% 0%, rgba(224,196,150,.32), transparent 60%), radial-gradient(900px 650px at 92% 6%, rgba(206,178,206,.26), transparent 55%), linear-gradient(160deg, #faf3e7, #f4e8d7 60%, #f2e5e6)` },
+    css: `${splitNeural()}, radial-gradient(1100px 720px at 12% 0%, rgba(103,232,249,.18), transparent 58%), radial-gradient(900px 650px at 88% 4%, rgba(232,121,249,.16), transparent 55%), radial-gradient(800px 520px at 70% 0%, rgba(232,160,74,.20), transparent 60%), linear-gradient(160deg, #faf3e7, #f4e8d7 60%, #f6efe4)` },
 
   // -------------------- holiday (year-round) -------------------- //
   { id: "newyear", name: "New Year Fireworks", category: "holiday", kind: "css",

@@ -50,6 +50,16 @@ export function courseVoiceIntentCatalog() {
   ];
 }
 
+// A practice tap in the tutorial. One click finishes a single-tap step. A double-tap
+// step finishes only on the second tap inside the window (the first tap asks again).
+export const TUTORIAL_DOUBLE_MS = 500;
+export function tutorialPracticeTap(needClicks, gapMs, windowMs = TUTORIAL_DOUBLE_MS) {
+  const need = Number(needClicks) || 1;
+  if (need <= 1) return "done";
+  if (typeof gapMs === "number" && gapMs >= 0 && gapMs <= windowMs) return "done";
+  return "again";
+}
+
 export function languageCodeFromSpoken(name) {
   const n = String(name || "").toLowerCase().trim();
   if (!n) return null;
@@ -1057,7 +1067,7 @@ export function initCourseVoiceOverlay(opts = {}) {
     }, 400);
   }
 
-  const TUTORIAL_KEY = options.demo ? "sala_demo_tutorial_seen_v4" : "sala_course_tutorial_seen_v2";
+  const TUTORIAL_KEY = options.demo ? "sala_demo_tutorial_seen_v5" : "sala_course_tutorial_seen_v3";
   // The demo tutorial shows first in every new browser session (the opening video is per session too); the full course
   // keeps it once per device.
   const tutorialStore = () => (options.demo ? window.sessionStorage : window.localStorage);
@@ -1078,6 +1088,13 @@ export function initCourseVoiceOverlay(opts = {}) {
       if (window.parent !== window) window.parent.postMessage({ type: "sala-tutorial", state }, window.location.origin);
     } catch { /* cross-origin parent: it just will not hear us */ }
   }
+  // Just past the parent's 15s opening cap. After the tutorial, the lesson must show even if that message never arrives.
+  const INTRO_AFTER_TUTORIAL_MS = 16000;
+  function askParentToRevealLesson() {
+    try {
+      if (window.parent !== window) window.parent.postMessage({ type: "sala-intro-reveal" }, window.location.origin);
+    } catch { /* standalone page */ }
+  }
   function startLessonNow() {
     goFullScreenOnPhone();
     const welcome = document.getElementById("page-welcome");
@@ -1087,10 +1104,10 @@ export function initCourseVoiceOverlay(opts = {}) {
   function releaseIntroHold() {
     if (!introHolding()) return;
     document.documentElement.classList.remove("sala-intro-hold");
-    if (pendingLessonStart) {
-      pendingLessonStart = false;
-      startLessonNow();
-    }
+    // The demo starts itself once the tutorial is done. A missed "start" flag must not leave a blank stage.
+    const start = pendingLessonStart || (options.demo && tutorialState === "closed");
+    pendingLessonStart = false;
+    if (start) startLessonNow();
   }
   window.addEventListener("message", (event) => {
     if (event.origin !== window.location.origin || event.source !== window.parent) return;
@@ -1099,28 +1116,35 @@ export function initCourseVoiceOverlay(opts = {}) {
     else if (kind === "sala-intro-query") reportTutorial(tutorialState);
     else if (kind === "sala-intro-needs-tap") { introNeedsTap = true; syncMascot(); }
   });
-  // Safety net if the message is missed: let go once the page has marked the video as seen.
+  // Safety net if the parent's "video done" message is missed. The lesson stays hidden during the tutorial,
+  // then shows once the opening is marked seen, or shortly after the tutorial closes — not ten minutes later.
   if (introHolding()) {
-    const holdStarted = Date.now();
+    let closedAt = 0;
     const holdTimer = window.setInterval(() => {
       let seen = false;
       try { seen = window.sessionStorage.getItem(INTRO_SEEN_KEY) === "1"; } catch { /* private mode */ }
-      if (seen || !introHolding() || Date.now() - holdStarted > 600000) {
+      if (tutorialState === "closed" && !closedAt) closedAt = Date.now();
+      const afterTutorial = closedAt && Date.now() - closedAt >= INTRO_AFTER_TUTORIAL_MS;
+      if (seen || !introHolding() || afterTutorial) {
         window.clearInterval(holdTimer);
+        if (afterTutorial && introHolding()) askParentToRevealLesson();
         releaseIntroHold();
       }
     }, 500);
   }
+  // Picture steps are a rehearsal, not a slide show. The ring is the real target: one click, or two, and only then the tutorial moves on.
   const PICTURE_STEPS = [
     {
       image: "/api/studio/voice-overlay/tutorial-tap.webp",
       title: "Tap the lesson",
       alt: "Tap the lesson. It moves ahead.",
+      practice: { clicks: 1, prompt: "Go ahead — click the ring.", again: "Go ahead — click the ring.", x: 25.6, y: 70.5, size: 22, aw: 848, ah: 1264, ar: 0.6709 },
     },
     {
       image: "/api/studio/voice-overlay/tutorial-double.webp",
       title: "Full screen",
       alt: "Double-tap the lesson. Full screen.",
+      practice: { clicks: 2, prompt: "Go ahead — double-click the rings.", again: "Once more — double-click the rings.", x: 29.4, y: 73, size: 42, aw: 896, ah: 1195, ar: 0.7498 },
     },
     {
       image: "/api/studio/voice-overlay/sala-giggle.png",
@@ -1128,6 +1152,7 @@ export function initCourseVoiceOverlay(opts = {}) {
       alt: "Tap Sala. Sala giggles.",
       portrait: true,
       lines: ["Tap Sala to start. Sala giggles. Tap again to turn listening on or off.", "Sala has a few secrets…"],
+      practice: { clicks: 1, prompt: "Go ahead — tap Sala.", again: "Go ahead — tap Sala.", x: 50, y: 50, size: 118, aw: 675, ah: 900, ar: 0.75 },
     },
   ];
   const SAY_IT = {
@@ -1160,37 +1185,108 @@ export function initCourseVoiceOverlay(opts = {}) {
     document.querySelector(".sala-tutorial")?.remove();
     reportTutorial("open");
     let step = 0;
+    let practiceTimer = 0;
+    const cancelPractice = () => {
+      if (!practiceTimer) return;
+      window.clearTimeout(practiceTimer);
+      practiceTimer = 0;
+    };
     const overlay = document.createElement("div");
     overlay.className = "sala-tutorial";
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");
     overlay.setAttribute("aria-label", "How to use this lesson");
     const render = () => {
+      cancelPractice();
       const steps = tutorialSteps();
       const t = steps[step];
       const last = step === steps.length - 1;
+      const practice = t.practice || null;
       const chips = t.chips ? `<ul>${t.chips.map((c) => `<li>${c}</li>`).join("")}</ul>` : "";
+      const ring = practice
+        ? `<button type="button" class="ring${practice.clicks > 1 ? " double" : ""}" data-clicks="${practice.clicks}" data-testid="tutorial-practice" aria-label="${practice.prompt}" style="--x:${practice.x}%;--y:${practice.y}%;--s:${practice.size}%"></button>`
+        : "";
       const frame = t.image
-        ? `<img class="frame${t.portrait ? " portrait" : ""}" src="${t.image}" alt="${t.alt || t.title}">`
+        ? `<div class="stage${t.portrait ? " portrait" : ""}" style="--ar:${practice ? practice.ar : 0.67};--aw:${practice ? practice.aw : 2};--ah:${practice ? practice.ah : 3}"><img class="frame" src="${t.image}" alt="${t.alt || t.title}">${ring}</div>`
         : `<div class="icon" aria-hidden="true">${t.icon}</div><h2>${t.title}</h2>`;
+      overlay.dataset.step = String(step);
+      // A rehearsal has no Next. The ring is how you continue. Later steps (say it, the panel) still use Next.
+      const goButton = practice ? "" : `<button type="button" class="go">${last ? (startLesson ? "Start the lesson" : "Done") : "Next"}</button>`;
       overlay.innerHTML = `
         <div class="card${t.image ? " has-frame" : ""}">
-          <div class="dots">${tutorialSteps().map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
+          <div class="dots">${steps.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
           ${frame}
+          ${practice ? `<p class="try" aria-live="polite">${practice.prompt}</p>` : ""}
           ${(t.lines || []).map((l) => `<p>${l}</p>`).join("")}${chips}${(t.after || []).map((l) => `<p>${l}</p>`).join("")}
           <div class="actions">
             ${step > 0 ? '<button type="button" class="back">Back</button>' : '<button type="button" class="skip">Skip</button>'}
-            <button type="button" class="go">${last ? (startLesson ? "Start the lesson" : "Done") : "Next"}</button>
+            ${goButton}
           </div>
         </div>`;
-      overlay.querySelector(".go").onclick = () => (last ? close() : (step += 1, render()));
+      let left = false;
+      let ready = !practice;
+      const go = () => {
+        if (left) return;
+        left = true;
+        cancelPractice();
+        if (last) close();
+        else { step += 1; render(); }
+      };
+      const nudge = (text) => {
+        const line = overlay.querySelector(".try");
+        if (line && text) line.textContent = text;
+        const target = overlay.querySelector(".ring");
+        if (!target) return;
+        target.classList.remove("nudge");
+        void target.offsetWidth;
+        target.classList.add("nudge");
+      };
+      const goBtn = overlay.querySelector(".go");
+      if (goBtn) goBtn.onclick = () => go();
       const back = overlay.querySelector(".back");
       if (back) back.onclick = () => { step -= 1; render(); };
       const skip = overlay.querySelector(".skip");
       if (skip) skip.onclick = () => close();
+      const target = overlay.querySelector(".ring");
+      if (target && practice) {
+        let lastTap = 0;
+        const finish = () => {
+          if (ready) return;
+          ready = true;
+          target.classList.add("is-hit");
+          target.disabled = true;
+          const line = overlay.querySelector(".try");
+          if (line) line.textContent = "That's it.";
+          practiceTimer = window.setTimeout(go, 520);
+        };
+        target.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (ready) return;
+          const now = Date.now();
+          const gap = lastTap ? now - lastTap : null;
+          lastTap = now;
+          if (tutorialPracticeTap(practice.clicks, gap) === "done") finish();
+          else nudge(practice.again);
+        });
+        target.addEventListener("dblclick", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (practice.clicks > 1) finish();
+        });
+        target.addEventListener("animationend", () => target.classList.remove("nudge"));
+      }
+      const stage = overlay.querySelector(".stage");
+      if (stage && practice) {
+        stage.addEventListener("click", (event) => {
+          if (event.target.closest && event.target.closest(".ring")) return;
+          nudge(practice.prompt);
+        });
+      }
     };
     const onKey = (event) => { if (event.key === "Escape") close(); };
     const close = () => {
+      cancelPractice();
       try { tutorialStore().setItem(TUTORIAL_KEY, "1"); } catch { /* not kept: shows again next time */ }
       document.removeEventListener("keydown", onKey);
       overlay.remove();
@@ -1213,7 +1309,7 @@ export function initCourseVoiceOverlay(opts = {}) {
     render();
     mountOnTop(overlay);
     document.addEventListener("keydown", onKey);
-    overlay.querySelector(".go")?.focus?.({ preventScroll: true });
+    (overlay.querySelector(".ring") || overlay.querySelector(".go"))?.focus?.({ preventScroll: true });
   }
 
   async function accountIsAdmin() {
@@ -1269,6 +1365,11 @@ export function initCourseVoiceOverlay(opts = {}) {
       introNeedsTap = false;
       syncMascot();
       try { window.parent.postMessage({ type: "sala-intro-tap" }, window.location.origin); } catch { /* standalone page */ }
+      if (tutorialState === "closed") {
+        pendingLessonStart = true;
+        askParentToRevealLesson();
+        releaseIntroHold();
+      }
       return;
     }
     goFullScreenOnPhone();
@@ -1276,6 +1377,11 @@ export function initCourseVoiceOverlay(opts = {}) {
       pendingLessonStart = true;
       if (!consented) setConsented(true);
       syncMascot();
+      // The tutorial says "Tap Sala to start." Once the steps are done, that tap shows the lesson.
+      if (tutorialState === "closed") {
+        askParentToRevealLesson();
+        releaseIntroHold();
+      }
       return;
     }
     const welcome = document.getElementById("page-welcome");
@@ -1548,7 +1654,9 @@ export function initCourseVoiceOverlay(opts = {}) {
       const camOn = camState() === "on";
       menu.appendChild(item(camOn ? "Turn camera off" : "Turn camera on", () => (camOn ? window.salaCamera?.turnOff?.() : void window.salaCamera?.turnOn?.())));
       if (readCamPref()) menu.appendChild(item("Reset camera choice", () => window.salaCamera?.reset?.()));
-      const langSource = document.getElementById("teach-lang-stage") || document.getElementById("teach-lang");
+      const langSource = document.body.classList.contains("audio-only")
+        ? null
+        : (document.getElementById("teach-lang-stage") || document.getElementById("teach-lang"));
       if (langSource && langSource.options && langSource.options.length > 1) {
         const select = el("select", { "aria-label": "Lesson language" });
         for (const option of Array.from(langSource.options)) {

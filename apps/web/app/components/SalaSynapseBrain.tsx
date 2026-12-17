@@ -1,10 +1,12 @@
 "use client";
 
 // Split-color brain behind Sala. Viewer's left is logical (cyan). Viewer's
-// right is creative (gold, amber, magenta). Sparks run while she is speaking.
+// right is creative (gold, amber, magenta). Sparks walk the bright fibers in
+// the photo. Each hop stays on a bright ridge, picks a new direction among
+// those ridges, and the next life starts on a different node.
 // Keep this component: .cursor/rules/sala-animated-brain.mdc.
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { subscribeSalaSpeaking } from "../lib/tts";
 
 type Props = {
@@ -13,148 +15,294 @@ type Props = {
   className?: string;
 };
 
+const PHOTO = "/mascots/brain-logic-create.jpg";
+const LOGIC = "#22d3ee";
+const CREATE = "#e879f9";
+const GRID = 160;
+const STEP = 1.05;
+const RIDGE_FLOOR = 16;
+
+type Peak = { x: number; y: number; side: 0 | 1 };
+type Grid = { ridge: Float32Array; peaks: Peak[]; bySide: [Peak[], Peak[]] };
 type Spark = {
-  d: string;
-  side: "logic" | "create";
-  dur: number;
-  delay: number;
-  reverse: boolean;
-  dash: string;
-  width: number;
   x: number;
   y: number;
-  x2: number;
-  y2: number;
+  ang: number;
+  side: 0 | 1;
+  life: number;
+  carry: number;
+  lastPeak: number;
+  trail: Array<{ x: number; y: number }>;
 };
+type Step = { a: number; nx: number; ny: number; score: number; turn: number };
 
-function mulberry32(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), state | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+function buildGrid(img: CanvasImageSource): Grid {
+  const canvas = document.createElement("canvas");
+  canvas.width = GRID;
+  canvas.height = GRID;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const ridge = new Float32Array(GRID * GRID);
+  const peaks: Peak[] = [];
+  if (!ctx) return { ridge, peaks, bySide: [[], []] };
+  ctx.drawImage(img, 0, 0, GRID, GRID);
+  const data = ctx.getImageData(0, 0, GRID, GRID).data;
+  const lum = new Uint8Array(GRID * GRID);
+  for (let i = 0; i < GRID * GRID; i++) {
+    const r = data[i * 4];
+    const g = data[i * 4 + 1];
+    const b = data[i * 4 + 2];
+    lum[i] = r > g && r > b ? r : g > b ? g : b;
+  }
+  const blur = new Float32Array(GRID * GRID);
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      let sum = 0;
+      let n = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= GRID) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= GRID) continue;
+          sum += lum[yy * GRID + xx];
+          n += 1;
+        }
+      }
+      blur[y * GRID + x] = sum / n;
+    }
+  }
+  for (let i = 0; i < GRID * GRID; i++) ridge[i] = lum[i] - blur[i];
+  const cands: Array<Peak & { v: number }> = [];
+  for (let y = 3; y < GRID - 3; y++) {
+    for (let x = 3; x < GRID - 3; x++) {
+      const i = y * GRID + x;
+      const v = ridge[i];
+      if (v < 24 || lum[i] < 140) continue;
+      if (v < ridge[i - 1] || v < ridge[i + 1] || v < ridge[i - GRID] || v < ridge[i + GRID]) continue;
+      cands.push({ x, y, v, side: x < GRID * 0.5 ? 0 : 1 });
+    }
+  }
+  cands.sort((a, b) => b.v - a.v);
+  for (const cand of cands) {
+    if (peaks.some((p) => (p.x - cand.x) ** 2 + (p.y - cand.y) ** 2 < 49)) continue;
+    peaks.push({ x: cand.x, y: cand.y, side: cand.side });
+  }
+  return {
+    ridge,
+    peaks,
+    bySide: [peaks.filter((p) => p.side === 0), peaks.filter((p) => p.side === 1)],
   };
 }
 
-function hashSeed(id: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
+function ridgeAt(grid: Grid, x: number, y: number): number {
+  const ix = x | 0;
+  const iy = y | 0;
+  if (ix < 1 || iy < 1 || ix >= GRID - 1 || iy >= GRID - 1) return -999;
+  return grid.ridge[iy * GRID + ix];
 }
 
-/** Many short sparks, each with its own angle, so they do not share one path. */
-function sparksFor(seedKey: string): Spark[] {
-  const rand = mulberry32(hashSeed(seedKey) || 1);
-  const out: Spark[] = [];
-  const perSide = 16;
-  for (const side of ["logic", "create"] as const) {
-    const xMin = side === "logic" ? 8 : 104;
-    const xMax = side === "logic" ? 96 : 192;
-    for (let i = 0; i < perSide; i++) {
-      const x = xMin + rand() * (xMax - xMin);
-      const y = 10 + rand() * 118;
-      const angle = rand() * Math.PI * 2;
-      const len = 18 + rand() * 46;
-      let x2 = x + Math.cos(angle) * len;
-      let y2 = y + Math.sin(angle) * len;
-      x2 = Math.min(xMax, Math.max(xMin, x2));
-      y2 = Math.min(130, Math.max(8, y2));
-      if (Math.hypot(x2 - x, y2 - y) < 10) {
-        x2 = Math.min(xMax, Math.max(xMin, x + Math.cos(angle) * 22));
-        y2 = Math.min(130, Math.max(8, y + Math.sin(angle) * 22));
-      }
-      const bend = (rand() - 0.5) * (rand() > 0.35 ? 48 : 14);
-      const mx = (x + x2) / 2 + Math.cos(angle + Math.PI / 2) * bend;
-      const my = (y + y2) / 2 + Math.sin(angle + Math.PI / 2) * bend;
-      const n = (v: number) => v.toFixed(1);
-      out.push({
-        d: `M${n(x)} ${n(y)} Q${n(mx)} ${n(my)} ${n(x2)} ${n(y2)}`,
-        side,
-        dur: 1.15 + rand() * 2.05,
-        delay: -rand() * 2.8,
-        reverse: rand() > 0.48,
-        dash: rand() > 0.5 ? "3 10" : "2 7",
-        width: rand() > 0.72 ? 2.1 : 1.45,
-        x, y, x2, y2,
-      });
-    }
+function respawn(spark: Spark, grid: Grid): void {
+  const pool = grid.bySide[spark.side];
+  const source = pool.length ? pool : grid.peaks;
+  if (!source.length) return;
+  let index = Math.floor(Math.random() * source.length);
+  if (source.length > 1 && index === spark.lastPeak) {
+    index = (index + 1 + Math.floor(Math.random() * (source.length - 1))) % source.length;
   }
-  return out;
+  const peak = source[index];
+  spark.lastPeak = index;
+  spark.x = peak.x;
+  spark.y = peak.y;
+  spark.ang = Math.random() * Math.PI * 2;
+  spark.life = 0.5 + Math.random() * 1.15;
+  spark.carry = 0;
+  spark.trail = [{ x: spark.x, y: spark.y }];
+}
+
+function hop(spark: Spark, grid: Grid): void {
+  const options: Step[] = [];
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2;
+    const nx = spark.x + Math.cos(a) * STEP;
+    const ny = spark.y + Math.sin(a) * STEP;
+    const here = ridgeAt(grid, nx, ny);
+    if (here < RIDGE_FLOOR) continue;
+    const ahead = ridgeAt(grid, nx + Math.cos(a) * STEP * 2, ny + Math.sin(a) * STEP * 2);
+    if (ahead < RIDGE_FLOOR * 0.65) continue;
+    const delta = a - spark.ang;
+    const turn = Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+    options.push({ a, nx, ny, score: here + ahead, turn });
+  }
+  if (!options.length) {
+    respawn(spark, grid);
+    return;
+  }
+  options.sort((a, b) => b.score - a.score);
+  let shortlist = options.slice(0, 4);
+  if (shortlist.length > 1 && Math.random() < 0.55) {
+    shortlist = shortlist.slice().sort((a, b) => b.turn - a.turn).slice(0, 3);
+  }
+  const pick = shortlist[Math.floor(Math.random() * shortlist.length)];
+  spark.ang = pick.a;
+  spark.x = pick.nx;
+  spark.y = pick.ny;
+  const crossed = (spark.x < GRID * 0.5 ? 0 : 1) !== spark.side && spark.y < GRID * 0.72;
+  if (crossed) {
+    respawn(spark, grid);
+    return;
+  }
+  spark.trail.push({ x: spark.x, y: spark.y });
+  if (spark.trail.length > 10) spark.trail.shift();
+}
+
+function project(x: number, y: number, w: number, h: number): { px: number; py: number } {
+  const scale = Math.max(w, h) / GRID;
+  const ox = w * 0.5 - GRID * scale * 0.5;
+  const oy = h * 0.38 - GRID * scale * 0.38;
+  return { px: ox + x * scale, py: oy + y * scale };
+}
+
+function paint(
+  canvas: HTMLCanvasElement,
+  w: number,
+  h: number,
+  sparks: Spark[],
+  visible: number,
+  speaking: boolean,
+  still: boolean,
+): void {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const bw = Math.max(1, Math.round(w * dpr));
+  const bh = Math.max(1, Math.round(h * dpr));
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineCap = "round";
+  const perSide = still ? 5 : visible;
+  const active = sparks.slice(0, perSide).concat(sparks.slice(16, 16 + perSide));
+  for (const spark of active) {
+    const color = spark.side === 0 ? LOGIC : CREATE;
+    const head = project(spark.x, spark.y, w, h);
+    if (!still && spark.trail.length > 1) {
+      ctx.lineWidth = speaking ? 2.4 : 1.7;
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = speaking ? 8 : 4;
+      for (let p = 1; p < spark.trail.length; p++) {
+        const t = p / (spark.trail.length - 1);
+        ctx.globalAlpha = (speaking ? 1 : 0.72) * t * t;
+        const a = project(spark.trail[p - 1].x, spark.trail[p - 1].y, w, h);
+        const b = project(spark.trail[p].x, spark.trail[p].y, w, h);
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+    }
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = still ? 0.8 : 1;
+    ctx.fillStyle = spark.side === 0 ? "#67e8f9" : "#f5d78a";
+    ctx.beginPath();
+    ctx.arc(head.px, head.py, speaking ? 2.5 : 1.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 export default function SalaSynapseBrain({ speaking = false, className }: Props) {
-  const rawId = useId().replace(/:/g, "");
-  const sparks = useMemo(() => sparksFor(rawId), [rawId]);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const [fromVoice, setFromVoice] = useState(false);
   useEffect(() => subscribeSalaSpeaking(setFromVoice), []);
   const on = speaking || fromVoice;
-  const logicStroke = `url(#${rawId}-logic)`;
-  const createStroke = `url(#${rawId}-create)`;
+  const onRef = useRef(on);
+  onRef.current = on;
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
+    const live: { dead: boolean; raf: number; stop?: () => void } = { dead: false, raf: 0 };
+    const img = new Image();
+    img.decoding = "async";
+    img.src = PHOTO;
+    img.onload = () => {
+      if (live.dead) return;
+      const grid = buildGrid(img);
+      const sparks: [Spark[], Spark[]] = [[], []];
+      for (const side of [0, 1] as const) {
+        for (let i = 0; i < 16; i++) {
+          const spark: Spark = { x: 0, y: 0, ang: 0, side, life: 0, carry: 0, lastPeak: -1, trail: [] };
+          respawn(spark, grid);
+          spark.life = Math.random() * 1.4;
+          sparks[side].push(spark);
+        }
+      }
+      const flat = sparks[0].concat(sparks[1]);
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+      let last = performance.now();
+      const frame = (now: number) => {
+        if (live.dead) return;
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        const speakingNow = onRef.current;
+        const still = reduce.matches;
+        const perSide = speakingNow ? 16 : 6;
+        const w = wrap.clientWidth;
+        const h = wrap.clientHeight;
+        if (w > 0 && h > 0 && !still) {
+          const speed = speakingNow ? 48 : 18;
+          for (const side of [0, 1] as const) {
+            for (let i = 0; i < perSide; i++) {
+              const spark = sparks[side][i];
+              spark.life -= dt;
+              if (spark.life <= 0) respawn(spark, grid);
+              spark.carry += dt * speed;
+              let guard = 0;
+              while (spark.carry >= STEP && guard < 4) {
+                spark.carry -= STEP;
+                hop(spark, grid);
+                guard += 1;
+              }
+            }
+          }
+        }
+        if (w > 0 && h > 0) paint(canvas, w, h, flat, perSide, speakingNow, still);
+        if (!still) live.raf = requestAnimationFrame(frame);
+      };
+      const kick = () => {
+        cancelAnimationFrame(live.raf);
+        last = performance.now();
+        live.raf = requestAnimationFrame(frame);
+      };
+      if (live.dead) return;
+      reduce.addEventListener("change", kick);
+      live.raf = requestAnimationFrame(frame);
+      live.stop = () => reduce.removeEventListener("change", kick);
+    };
+    return () => {
+      live.dead = true;
+      cancelAnimationFrame(live.raf);
+      live.stop?.();
+    };
+  }, []);
 
   return (
     <div
+      ref={wrapRef}
       className={`sala-synapse-brain${className ? ` ${className}` : ""}`}
       data-speaking={on ? "1" : "0"}
       data-sala-brain=""
       aria-hidden
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- decorative brain plate, not content */}
-      <img
-        className="sala-synapse-brain__photo"
-        src="/mascots/brain-logic-create.jpg"
-        alt=""
-        draggable={false}
-      />
-      <svg className="sala-synapse-brain__sparks" viewBox="0 0 200 140" focusable="false">
-        <defs>
-          <linearGradient id={`${rawId}-logic`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#67e8f9" />
-            <stop offset="1" stopColor="#22d3ee" />
-          </linearGradient>
-          <linearGradient id={`${rawId}-create`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#f5d78a" />
-            <stop offset="0.55" stopColor="#e8a04a" />
-            <stop offset="1" stopColor="#e879f9" />
-          </linearGradient>
-        </defs>
-        {sparks.map((spark, i) => {
-          const logic = spark.side === "logic";
-          const motion = {
-            ["--spark-dur" as string]: `${spark.dur}s`,
-            ["--spark-delay" as string]: `${spark.delay}s`,
-          };
-          return (
-            <g key={i}>
-              <path
-                className={`sala-synapse-brain__spark sala-synapse-brain__spark--${spark.side}${spark.reverse ? " sala-synapse-brain__spark--rev" : ""}`}
-                stroke={logic ? logicStroke : createStroke}
-                strokeWidth={spark.width}
-                strokeDasharray={spark.dash}
-                d={spark.d}
-                style={motion}
-              />
-              <circle
-                className={`sala-synapse-brain__node sala-synapse-brain__node--${spark.side}`}
-                cx={spark.x}
-                cy={spark.y}
-                r={logic ? 1.7 : 1.8}
-                fill={logic ? "#67e8f9" : "#f5d78a"}
-                style={motion}
-              />
-              <circle
-                className={`sala-synapse-brain__traveler sala-synapse-brain__traveler--${spark.side}${spark.reverse ? " sala-synapse-brain__traveler--rev" : ""}`}
-                r={logic ? 2.1 : 2.2}
-                fill={logic ? "#22d3ee" : "#e879f9"}
-                style={{ ...motion, offsetPath: `path('${spark.d}')` }}
-              />
-            </g>
-          );
-        })}
-      </svg>
+      <img className="sala-synapse-brain__photo" src={PHOTO} alt="" draggable={false} />
+      <canvas className="sala-synapse-brain__field" ref={canvasRef} />
     </div>
   );
 }
