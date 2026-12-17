@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-17 - v0.97.114 - Sala's sparks scale with the brain so the lights stay visible while they travel the photo's ridges and start on a new node.
 - 2026-12-17 - v0.97.113 - On the Go fills the screen with Sala over the night road, drops the extra language picker, and answers when you say Sala.
 - 2026-12-16 - v0.97.112 - Live class follows the profile voice language, shows that country's night plate, and animates Sala's synapses in many directions.
 - 2026-12-16 - v0.97.111 - After the readings are saved, a new page speaks a sentence in that recording. CosyVoice stays running on the GPU pool so the page can reach it.
