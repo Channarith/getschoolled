@@ -152,7 +152,7 @@ function hop(spark: Spark, grid: Grid): void {
     return;
   }
   spark.trail.push({ x: spark.x, y: spark.y });
-  if (spark.trail.length > 10) spark.trail.shift();
+  if (spark.trail.length > 14) spark.trail.shift();
 }
 
 function project(x: number, y: number, w: number, h: number): { px: number; py: number } {
@@ -183,19 +183,21 @@ function paint(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const unit = Math.max(1, Math.max(w, h) / 480);
   const perSide = still ? 5 : visible;
   const active = sparks.slice(0, perSide).concat(sparks.slice(16, 16 + perSide));
   for (const spark of active) {
     const color = spark.side === 0 ? LOGIC : CREATE;
     const head = project(spark.x, spark.y, w, h);
     if (!still && spark.trail.length > 1) {
-      ctx.lineWidth = speaking ? 2.4 : 1.7;
+      ctx.lineWidth = (speaking ? 2.6 : 2.1) * unit;
       ctx.strokeStyle = color;
       ctx.shadowColor = color;
-      ctx.shadowBlur = speaking ? 8 : 4;
+      ctx.shadowBlur = (speaking ? 8 : 4) * unit;
       for (let p = 1; p < spark.trail.length; p++) {
         const t = p / (spark.trail.length - 1);
-        ctx.globalAlpha = (speaking ? 1 : 0.72) * t * t;
+        ctx.globalAlpha = (speaking ? 1 : 0.85) * t * t;
         const a = project(spark.trail[p - 1].x, spark.trail[p - 1].y, w, h);
         const b = project(spark.trail[p].x, spark.trail[p].y, w, h);
         ctx.beginPath();
@@ -204,13 +206,15 @@ function paint(
         ctx.stroke();
       }
     }
-    ctx.shadowBlur = 0;
-    ctx.globalAlpha = still ? 0.8 : 1;
+    ctx.shadowBlur = (speaking ? 12 : 6) * unit;
+    ctx.shadowColor = spark.side === 0 ? "#67e8f9" : "#f5d78a";
+    ctx.globalAlpha = still ? 0.85 : 1;
     ctx.fillStyle = spark.side === 0 ? "#67e8f9" : "#f5d78a";
     ctx.beginPath();
-    ctx.arc(head.px, head.py, speaking ? 2.5 : 1.7, 0, Math.PI * 2);
+    ctx.arc(head.px, head.py, (speaking ? 3.4 : 2.6) * unit, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.shadowBlur = 0;
   ctx.globalAlpha = 1;
 }
 
