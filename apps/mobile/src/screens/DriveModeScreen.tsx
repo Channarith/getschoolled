@@ -3,8 +3,6 @@ import {
   ActivityIndicator, Animated, Easing, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
-
 import { getAudioCourse, getTtsVoices, listStudents, SPEECH_URL, syncMyListToggle, type AudioCourse, type VoiceGroup } from "../api";
 import AnimatedPressable from "../components/AnimatedPressable";
 import CornerChip from "../components/CornerChip";
@@ -32,9 +30,27 @@ import {
 import {
   resolveEffectiveVoiceStyle, prosodyForStyle, type NarrationVoiceStyle,
 } from "../voiceProfiles";
+import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { categoryGradient, theme } from "../theme";
+import { theme } from "../theme";
+
+const BRAIN = require("../../assets/brain-logic-create.jpg");
+const VENUES = {
+  km: require("../../assets/venues/angkor.jpg"),
+  fr: require("../../assets/venues/eiffel.jpg"),
+  gb: require("../../assets/venues/bigben.jpg"),
+  en: require("../../assets/venues/liberty.jpg"),
+};
+
+function venueFor(code: string) {
+  const c = (code || "").toLowerCase();
+  if (c.startsWith("km")) return VENUES.km;
+  if (c.startsWith("fr")) return VENUES.fr;
+  if (c === "en-gb" || c.startsWith("en-gb") || c.startsWith("en_gb")) return VENUES.gb;
+  if (c.startsWith("en")) return VENUES.en;
+  return null;
+}
 import { useXaiClassVoice } from "../useXaiClassVoice";
 
 export default function DriveModeScreen({
@@ -70,6 +86,8 @@ export default function DriveModeScreen({
   const [voiceReadiness, setVoiceReadiness] = useState<HandsFreeReadiness | null>(null);
   const [rate, setRate] = useState(1);
   const [trainingLang, setTrainingLang] = useState<TrainingLocale>("en");
+  const [avatarFull, setAvatarFull] = useState(false);
+  useEffect(() => { if (isDriving) setAvatarFull(true); }, [isDriving]);
   const rateRef = useRef(rate);
   rateRef.current = rate;
   const segRef = useRef(0);
@@ -526,27 +544,27 @@ export default function DriveModeScreen({
       </View>
     );
   }
-  const [c1, c2] = categoryGradient(course.category);
+  const plate = venueFor(course.body_locale || trainingLang || locale);
 
   return (
     <View style={styles.c}>
-      <LinearGradient colors={[c1, c2]} style={styles.heroPoster}>
-        <LinearGradient
-          colors={["transparent", "rgba(0,0,0,0.75)"]}
-          style={StyleSheet.absoluteFill}
-        />
-        {isDriving ? (
-          <View style={styles.drivingBadge}>
-            <Ionicons name="car" size={14} color="#fff" />
-            <Text style={styles.drivingBadgeText}>{t("drive.drivingBadge")}</Text>
-          </View>
-        ) : null}
-        <View style={[styles.salaRing, playing && styles.salaRingLive]}>
-          <Image source={require("../../assets/sala-gold.png")} style={styles.salaGold} accessibilityIgnoresInvertColors />
-        </View>
-        <Text style={styles.heroTitle} numberOfLines={2}>{course.title}</Text>
-      </LinearGradient>
+      <StatusBar hidden={avatarFull} />
+      <View style={avatarFull ? styles.stageFull : styles.stage}>
+        {plate ? <Image source={plate} style={styles.plate} resizeMode="cover" /> : null}
+        <View style={styles.veil} />
+        <Image source={BRAIN} style={styles.brain} resizeMode="cover" accessibilityIgnoresInvertColors />
+        <Image source={require("../../assets/sala-gold.png")} style={styles.salaFill} accessibilityIgnoresInvertColors />
+        <AnimatedPressable
+          style={[styles.fullBtn, { top: (avatarFull ? 12 : insets.top + 8) }]}
+          onPress={() => setAvatarFull((open) => !open)}
+          accessibilityLabel={avatarFull ? "Leave full screen" : "Full screen"}
+          hitSlop={8}
+        >
+          <Ionicons name={avatarFull ? "contract" : "expand"} size={16} color="#d4af37" />
+        </AnimatedPressable>
+      </View>
 
+      {!avatarFull && (
       <View style={[styles.corner, { top: insets.top + 8 }]} pointerEvents="box-none">
         <CornerChip>
           <AnimatedPressable onPress={() => { stopSpeech(); onBack(); }} hitSlop={8} accessibilityLabel={t("drive.back")}>
@@ -561,12 +579,16 @@ export default function DriveModeScreen({
           </AnimatedPressable>
         </CornerChip>
       </View>
+      )}
 
+      {!avatarFull && (
       <GlassPanel style={[styles.playerCard, { marginBottom: Math.max(insets.bottom, 10) }]}>
-        <Text testID="drive-segment-heading" style={styles.cat} numberOfLines={1}>
-          {course.segments[seg]?.heading} · {seg + 1}/{course.segments.length}
-        </Text>
-        <View style={styles.speedRow}>
+        {!playing ? (
+          <Text testID="drive-segment-heading" style={styles.cat} numberOfLines={1}>
+            {course.segments[seg]?.heading} · {seg + 1}/{course.segments.length}
+          </Text>
+        ) : null}
+        {!playing ? <View style={styles.speedRow}>
           {[0.5, 1, 2, 3].map((r) => (
             <AnimatedPressable
               key={r}
@@ -584,7 +606,7 @@ export default function DriveModeScreen({
               <Text style={[styles.speedChipText, rate === r && styles.speedChipTextOn]}>{r}x</Text>
             </AnimatedPressable>
           ))}
-        </View>
+        </View> : null}
 
         <View style={styles.row}>
           <AnimatedPressable testID="drive-prev" style={styles.btn} onPress={() => playFrom(course, Math.max(0, seg - 1))}>
@@ -622,12 +644,13 @@ export default function DriveModeScreen({
             <Ionicons name="options-outline" size={18} color={theme.colors.goldTrim} />
           </AnimatedPressable>
         </View>
-        {micLive ? (
+        {micLive && !playing ? (
           <Text style={styles.micLiveText} numberOfLines={1} testID="drive-listening-indicator">
             {partialTranscript || (capturing ? t("drive.listeningQuestion") : t("drive.handsFreeListening"))}
           </Text>
         ) : null}
       </GlassPanel>
+      )}
 
       <Modal
         animationType="slide"
@@ -775,7 +798,33 @@ function scoreSegment(text: string, words: string[]): number {
 }
 
 const styles = StyleSheet.create({
-  c: { flex: 1, backgroundColor: "transparent" },
+  c: { flex: 1, backgroundColor: "#0A1628" },
+  stage: { flex: 1, overflow: "hidden", backgroundColor: "#0b1020" },
+  stageFull: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: "#0A1628" },
+  plate: { ...StyleSheet.absoluteFillObject, opacity: 0.42 },
+  veil: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(10,22,40,0.45)" },
+  brain: { ...StyleSheet.absoluteFillObject, opacity: 0.92 },
+  salaFill: {
+    position: "absolute",
+    left: "8%",
+    right: "8%",
+    bottom: 0,
+    height: "78%",
+    resizeMode: "contain",
+  },
+  fullBtn: {
+    position: "absolute",
+    right: 12,
+    zIndex: 5,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "rgba(201,167,122,0.7)",
+    backgroundColor: "rgba(10,22,40,0.55)",
+  },
   corner: { position: "absolute", left: 10, zIndex: 4 },
   topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   backRow: { flexDirection: "row", alignItems: "center", gap: 2 },

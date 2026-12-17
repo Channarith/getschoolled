@@ -54,6 +54,29 @@ STUDIO_CSS = """
     flex:1 1 auto; min-height:0; display:flex; flex-direction:column;
   }
   body.public-course .teach-stage { flex:1 1 auto; min-height:0; overflow:auto; }
+  body.public-course {
+    background-color:#0b1020;
+    background-image:linear-gradient(180deg, rgba(10,22,40,.32), rgba(11,16,32,.58)), var(--sala-venue, none);
+    background-size:cover; background-position:center; background-attachment:fixed;
+  }
+  body.public-course .study-bg { display:none; }
+  body.public-course .panel {
+    background:rgba(10,18,32,.78); border:1px solid rgba(201,167,122,.62); color:#f6f1e6;
+    box-shadow:0 18px 40px rgba(0,0,0,.35);
+  }
+  body.public-course .panel h2,
+  body.public-course .teach-stage h3 { color:#f6f1e6; }
+  body.public-course .teach-stage {
+    background:linear-gradient(180deg, rgba(10,18,32,.74), rgba(11,16,32,.82));
+    border:1px solid #C9A77A; color:#f6f1e6;
+    box-shadow:0 0 0 1px rgba(212,175,55,.28), 0 18px 48px rgba(0,0,0,.4);
+  }
+  body.public-course .teach-stage .body { color:#f3ecdf; }
+  body.public-course label,
+  body.public-course .library-bar { color:#e8d7b8; }
+  body.public-course select,
+  body.public-course input { background:#101828; color:#f6f1e6; border-color:rgba(201,167,122,.45); }
+  body.public-course.audio-only .audio-stage { background:transparent; box-shadow:none; }
   #library-show { display:none; position:fixed; top:12px; left:12px; z-index:40; }
   body.public-course.library-collapsed #library-show { display:inline-flex; }
   body.chrome-hidden #library-show,
@@ -627,7 +650,9 @@ STUDIO_CSS = """
       font:500 16px/1.45 system-ui,"Avenir Next","Segoe UI",sans-serif; box-shadow:0 20px 60px rgba(0,0,0,.6); }
     .sala-tutorial .card.has-frame { width:min(calc(100vw - 28px),440px); padding:10px 10px 14px; background:#0a1628; }
     .sala-tutorial img.frame { width:100%; height:auto; max-height:min(72vh,760px); object-fit:contain; display:block; border-radius:16px; background:#0a1628; }
-    .sala-tutorial img.frame.portrait { width:auto; max-width:min(52vw,220px); max-height:46vh; margin:8px auto; }
+    .sala-tutorial .stage { position:relative; width:min(100%, calc(min(72vh, 760px) * var(--ar, 0.67))); aspect-ratio:var(--aw, 2) / var(--ah, 3); margin:0 auto; }
+    .sala-tutorial .stage.portrait { width:min(52vw, 220px, calc(46vh * var(--ar, 0.75))); margin:8px auto; }
+    .sala-tutorial .stage img.frame { width:100%; height:100%; max-width:none; max-height:none; margin:0; object-fit:fill; }
     .sala-tutorial h2 { margin:6px 0 10px; color:#fde68a; font:900 clamp(22px,6vw,30px)/1.15 system-ui,sans-serif; }
     .sala-tutorial p { margin:8px 0; }
     .sala-tutorial .icon { font-size:46px; line-height:60px; }
@@ -639,6 +664,18 @@ STUDIO_CSS = """
     .sala-tutorial .actions { display:flex; gap:10px; justify-content:center; margin-top:14px; }
     .sala-tutorial button { min-height:44px; padding:0 20px; border:0; border-radius:99px; font:900 16px/1 system-ui,sans-serif; cursor:pointer; background:#e2e8f0; color:#1e1b4b; }
     .sala-tutorial button.go { background:#fde047; }
+    .sala-tutorial button.ring { position:absolute; z-index:2; left:var(--x); top:var(--y); width:var(--s); min-width:72px; min-height:72px; aspect-ratio:1;
+      transform:translate(-50%, -50%); box-sizing:border-box; padding:0; border-radius:50%; border:3px solid #fde047; appearance:none; -webkit-appearance:none;
+      background:rgba(253,224,71,.22); box-shadow:0 0 0 8px rgba(253,224,71,.32), 0 0 18px rgba(253,224,71,.55); cursor:pointer;
+      touch-action:manipulation; -webkit-tap-highlight-color:transparent; animation:salaRingPulse 1.35s ease-in-out infinite; }
+    .sala-tutorial button.ring:focus-visible { outline:3px solid #fff; outline-offset:4px; }
+    .sala-tutorial button.ring.double { background:rgba(253,224,71,.1); }
+    .sala-tutorial button.ring.is-hit { animation:none; transform:translate(-50%, -50%); border-color:#86efac; background:rgba(34,197,94,.35); box-shadow:0 0 0 8px rgba(34,197,94,.3); }
+    .sala-tutorial button.ring.nudge { animation:salaRingNudge .35s ease; }
+    .sala-tutorial .try { margin:10px 4px 0; color:#fde68a; font-weight:800; }
+    @keyframes salaRingPulse { 0%, 100% { transform:translate(-50%, -50%) scale(1); } 50% { transform:translate(-50%, -50%) scale(1.06); } }
+    @keyframes salaRingNudge { 0%, 100% { transform:translate(-50%, -50%) scale(1); } 40% { transform:translate(-50%, -50%) scale(1.12); } }
+    @media (prefers-reduced-motion: reduce) { .sala-tutorial button.ring { animation:none; } }
     body.aoep-voice-revealed .sala-pill,
     body.aoep-voice-revealed .sala-consent { display:none !important; }
     .sala-pill:focus-visible,
@@ -1398,6 +1435,43 @@ STUDIO_JS = """
     const adminFlag = studioQuery.get('admin') === '1';
     const pinnedCourse = (studioQuery.get('course') || '').trim();
     if (pinnedCourse) document.body.classList.add('public-course');
+    let studioVenueOrigin = '';
+    function nightVenueKey(code) {
+      const raw = String(code || '').trim().toLowerCase().replace(/_/g, '-');
+      if (!raw) return 'en';
+      if (raw === 'en-gb' || raw.indexOf('en-gb') === 0 || raw === 'en-uk') return 'en-gb';
+      if (raw === 'en-au' || raw.indexOf('en-au') === 0) return 'en-au';
+      if (raw === 'en-sg' || raw.indexOf('en-sg') === 0 || raw === 'singlish') return 'en-sg';
+      if (raw === 'yue' || raw.indexOf('yue-') === 0 || raw === 'cantonese' || raw === 'zh-hk' || raw.indexOf('zh-hk') === 0 || raw === 'zh-mo' || raw.indexOf('zh-mo') === 0) return 'yue';
+      const base = raw.split('-')[0];
+      const known = 'en es fr de it pt nl pl ru uk tr ar he hi bn ur fa zh ja ko vi th id sw el cs km yue'.split(' ');
+      return known.indexOf(base) >= 0 ? base : 'en';
+    }
+    function nightVenueSuffix(courseId) {
+      const id = String(courseId || '').toLowerCase();
+      if (id.indexOf('food') >= 0) return '-food';
+      if (id.indexOf('driver') >= 0 || id.indexOf('driving') >= 0 || id.indexOf('dmv') >= 0) return '-driving';
+      return '';
+    }
+    function applyNightVenue(lang, courseId) {
+      if (!pinnedCourse && !courseId) return;
+      const key = nightVenueKey(lang || teachLanguage);
+      const suffix = nightVenueSuffix(courseId || pinnedCourse);
+      const origin = String(studioVenueOrigin || '').replace(/[/]$/, '');
+      const url = (origin || '') + '/venues/night/' + key + suffix + '.jpg';
+      document.documentElement.style.setProperty('--sala-venue', 'url("' + url + '")');
+    }
+    applyNightVenue(teachLanguage, pinnedCourse);
+    window.addEventListener('message', (event) => {
+      const data = event.data || {};
+      if (data.type !== 'sala-venue-origin') return;
+      const origin = String(data.origin || '');
+      if (origin.indexOf('http://') !== 0 && origin.indexOf('https://') !== 0) return;
+      const venueHost = origin.slice(origin.indexOf('://') + 3);
+      if (!venueHost || /[^A-Za-z0-9.:-]/.test(venueHost)) return;
+      studioVenueOrigin = origin;
+      applyNightVenue(teachLanguage, pinnedCourse);
+    });
     const audioOnly = (studioQuery.get('presentation') || '').trim().toLowerCase() === 'audio';
     function teachAccessFields() {
       return {
@@ -4517,7 +4591,7 @@ STUDIO_JS = """
     }
 
     function languageSelects() {
-      return ['teach-lang', 'teach-lang-stage', 'drive-lang'].map($).filter(Boolean);
+      return ['teach-lang', 'teach-lang-stage'].map($).filter(Boolean);
     }
 
     function syncLanguageSelects() {
@@ -4526,6 +4600,7 @@ STUDIO_JS = """
 
     function applyTeachLanguage(code) {
       teachLanguage = code || 'en';
+      applyNightVenue(teachLanguage, pinnedCourse);
       syncLanguageSelects();
       paintLessonChrome(teachLanguage);
       if (activeCourse) teachLibraryLesson().catch((e) => toast(String(e.message || e)));
@@ -7841,7 +7916,6 @@ STUDIO_JS = """
     });
     on('teach-lang', 'change', (event) => applyTeachLanguage(event.target.value));
     on('teach-lang-stage', 'change', (event) => applyTeachLanguage(event.target.value));
-    on('drive-lang', 'change', (event) => applyTeachLanguage(event.target.value));
     // Every way back to the lesson funnels into one single-flight resume.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') lessonLife.away('hidden');
@@ -7977,9 +8051,6 @@ def render_studio_page() -> str:
         <div id="drive-bar" class="drive-bar">
           <label><span data-i18n="course">Course</span>
             <select id="drive-course" aria-label="Course"></select>
-          </label>
-          <label><span data-i18n="language">Language</span>
-            <select id="drive-lang" aria-label="Lesson language"></select>
           </label>
           <label><span data-i18n="look">Look</span>
             <select id="drive-look" aria-label="Animation">

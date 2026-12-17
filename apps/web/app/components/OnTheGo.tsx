@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   getAdPlan,
@@ -15,8 +15,9 @@ import {
   type AudioCourse,
   type AudioCourseRow,
 } from "../lib/api";
-import DriveStageLook from "./DriveStageLook";
 import OnTheGoPresence from "./OnTheGoPresence";
+import SalaSynapseBrain from "./SalaSynapseBrain";
+import SalaTalkingMascot from "./SalaTalkingMascot";
 import OnTheGoCourseSearch from "./OnTheGoCourseSearch";
 import OnTheGoAvatar, { type AvatarState } from "./OnTheGoAvatar";
 import OnTheGoConsent, { type ConsentChoice } from "./OnTheGoConsent";
@@ -31,7 +32,17 @@ import { useT } from "../lib/i18n";
 import { getVoicePrefs } from "../lib/voicePrefs";
 import { applyVoicePrefsToTts, accentFromPrefs, loadVoiceCatalog } from "../lib/narrationTts";
 import { cancelSpeech, configureServerTts, ensureVoices, localeToBcp47, setServerInstructor, speakNaturally } from "../lib/tts";
-import { clampPlaybackRate, extractAfterWake, hasWakeWord, isLikelyEcho, isQuestion, normalizeVoicePauseSubmitMs, parsePlaybackCommand, stripWakeWords } from "../lib/voiceCommands";
+import { venueArt } from "../lib/venueArt";
+import { clampPlaybackRate, hasWakeWord, isLikelyEcho, isQuestion, normalizeVoicePauseSubmitMs, parsePlaybackCommand, stripWakeWords } from "../lib/voiceCommands";
+import {
+  WAKE_CUE_WAIT_MS,
+  WAKE_QUESTION_WAIT_MS,
+  initialDriveEar,
+  pickWakeAcknowledgement,
+  stepDriveEar,
+  type DriveEarEffect,
+  type DriveEarEvent,
+} from "../lib/driveWake";
 import { startDriveVoice, type DriveVoiceSession } from "../lib/driveVoiceAgent";
 import { askLesson } from "../lib/voiceAsk";
 import { flexPrompt, flexSlowsDown, findTopicIndex, loadPace, PACE_STEP, routeUtterance, savePace } from "../lib/voiceControl";
@@ -134,6 +145,10 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     useFlag<number>("ux.voice_pause_submit_ms", 4500),
   );
   const [trainingLang, setTrainingLang] = useState<TrainingLocale>("en");
+  const [voiceLocale, setVoiceLocale] = useState("");
+  const [teaching, setTeaching] = useState(false);
+  const [avatarFull, setAvatarFull] = useState(false);
+  const avatarRef = useRef<HTMLDivElement>(null);
   const [pickedId, setPickedId] = useState("");
   const [accountReady, setAccountReady] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(experience.sampleSeconds);
@@ -157,6 +172,13 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   const autoListenRef = useRef(true);
   const micReadyRef = useRef(false);  // true after getUserMedia grant on a user gesture
   const awaitingQuestionRef = useRef(false);   // heard wake word, waiting for the question
+  const earRef = useRef(initialDriveEar());
+  const lastAckRef = useRef("");
+  const handleAmbientRef = useRef<(text: string) => void>(() => {});
+  const onAnswerDoneRef = useRef<() => void>(() => {});
+  const armQuestionWaitRef = useRef<() => void>(() => {});
+  const teachingRef = useRef(false);
+  const localEarRef = useRef(true);
   const oneShotActiveRef = useRef(false);      // manual (button) recognizer is running
   const currentNarrationRef = useRef("");      // text being spoken now (for echo filtering)
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -187,6 +209,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   tierRef.current = tier;
   trainingLangRef.current = trainingLang;
   autoListenRef.current = autoListen;
+  teachingRef.current = teaching;
 
   // Remember where each course was left (only while it is actually playing, so loading the page never overwrites it).
   useEffect(() => {
@@ -201,15 +224,16 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Camera starts only after the learner has tapped Start; it stays on until the course is stopped or the demo ends.
-  useEffect(() => { if (playing) setCameraActive(true); }, [playing]);
+  useEffect(() => { if (playing || teaching) setCameraActive(true); }, [playing, teaching]);
   useEffect(() => { if (demoEnded) setCameraActive(false); }, [demoEnded]);
 
-  // Always-on listening: once the lesson plays, keep the ambient recognizer running (wake word or a real question).
+  // Always-on listening: the mic stays open for the whole lesson, including a wake-word pause.
   useEffect(() => {
-    if (!course || !playing || !autoListen || driveVoiceRef.current) return;
+    if (!course || !autoListen) return;
+    if (!playing && !teaching) return;
     if ((ambientRef.current as { __running?: boolean } | null)?.__running) return;
     void startAmbientListening();
-  }, [course?.id, playing, autoListen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [course?.id, playing, autoListen, teaching]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Privacy: a hidden tab, a locked screen or a phone call ends listening; it resumes when the page is visible again.
   useEffect(() => {
@@ -218,7 +242,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
         try { ambientRef.current?.stop?.(); } catch { /* */ }
         ambientRef.current = null;
         setListening(false);
-      } else if (autoListenRef.current && playingRef.current && !driveVoiceRef.current) {
+      } else if (autoListenRef.current && (playingRef.current || teachingRef.current)) {
         void startAmbientListening();
       }
     };
@@ -237,6 +261,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     const groups = await loadVoiceCatalog();
     const accent = accentFromPrefs(prefs, groups);
     voiceLocaleRef.current = accent.voiceLocale;
+    setVoiceLocale(accent.voiceLocale);
     voiceGenderRef.current = accent.voiceGender;
   }
 
@@ -262,7 +287,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   useEffect(() => {
     const signedIn = Boolean(getToken());
     setLoggedIn(signedIn);
-    // The lesson language follows the picked voice for everyone, including the anonymous demo.
+    // Lesson language is the profile voice language (the UI locale), including the anonymous demo.
     const stored = trainingLocaleFromUi(locale);
     setTrainingLang(stored);
     setTrainingLocale(stored);
@@ -427,14 +452,14 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     if (ranked.length) queue.current = ranked as unknown as AudioCourseRow[];
   }, [searchEnabled, searchRows, searchLanguage, allowedIds]);
 
-  const speak = useCallback((text: string, onEnd?: () => void) => {
+  const speak = useCallback((text: string, onEnd?: () => void, localeOverride?: string) => {
     try {
       currentNarrationRef.current = text || "";   // for echo filtering of the mic
       const style = voiceStyleRef.current;
       const base = prosodyForStyle(style).rate;
       // Narrate in the language of the actual text (body_locale), which may
       // differ from the requested training locale when it falls back to English.
-      const speakLocale = courseRef.current?.body_locale || trainingLangRef.current;
+      const speakLocale = localeOverride || courseRef.current?.body_locale || trainingLangRef.current;
       speakNaturally(text, {
         locale: speakLocale,
         voiceStyle: style,
@@ -475,8 +500,6 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     const gen = voiceGenRef.current + 1;
     stopDriveVoice();
     voiceGenRef.current = gen;
-    try { ambientRef.current?.stop?.(); } catch { /* browser recognizer yields the mic */ }
-    ambientRef.current = null;
     const excerpt = c.segments?.[0]?.text || "";
     try {
       const session = await startDriveVoice(
@@ -492,15 +515,12 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
           onUser: (text) => setAssistantTranscript(text),
           onTutor: (text) => setAssistantAnswer(text),
           onSpeaking: (speaking) => {
-            if (!speaking) return;
+            if (!speaking || earRef.current.phase !== "lesson") return;
             cancelSpeech();
             setPlaying(true);
           },
-          onAnswerDone: () => {
-            const current = courseRef.current;
-            if (!current) return;
-            playSegRef.current(current, segRef.current);
-          },
+          onHeard: (text) => handleAmbientRef.current(text),
+          onAnswerDone: () => onAnswerDoneRef.current(),
         },
       );
       if (!session || gen !== voiceGenRef.current) {
@@ -508,6 +528,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
         return false;
       }
       driveVoiceRef.current = session;
+      session.setLessonAudible(localEarRef.current);
       setVoiceLive(true);
       setAssistantStatus(t("drive.voiceAgentOn"));
       return true;
@@ -578,6 +599,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       const c = audibleCourse(await getAudioCourse(id, locale, trainingLang));
       const startAt = resumeSegment(readProgress(), id, c.segments.length);
       setCourse(c); setSeg(startAt);
+      if (!experience.showTimer) setTeaching(true);
       awayPausedRef.current = false;
       // The voice agent speaks the class and hears questions. Connect it
       // before the first segment so playback does not fall back to a wake phrase.
@@ -608,6 +630,10 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     if (!getToken()) { setLoggedIn(false); return; }
     if (tierRef.current === "free") return;
     // Prime the mic on this click (user gesture) so ambient listening can run.
+    if (consentRef.current !== "none") {
+      autoListenRef.current = true;
+      setAutoListen(true);
+    }
     if (autoListenRef.current) {
       const access = await ensureMicAccess();
       if (access !== "ok") {
@@ -641,7 +667,10 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     if (!course) return;
     const idx = queue.current.findIndex((r) => r.id === course.id);
     const next = queue.current[idx + 1];
-    if (next) startCourse(next.id);
+    if (next) { void startCourse(next.id); return; }
+    setPlaying(false);
+    setCameraActive(false);
+    if (!experience.showTimer) setTeaching(false);
   }
 
   function clearResumeTimer() {
@@ -685,6 +714,8 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   }
   function resume() { replayCurrentSegment(); }
   function stop() {
+    earRef.current = initialDriveEar();
+    setTeaching(false);
     stopDriveVoice();
     clearResumeTimer();
     stopVoiceRecognition();
@@ -711,6 +742,8 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
 
   function resumeAfterAssistant(delayMs = 0) {
     if (!courseRef.current) return;
+    earRef.current = { ...earRef.current, phase: "lesson", pending: "" };
+    awaitingQuestionRef.current = false;
     clearResumeTimer();
     const go = () => {
       setAssistantOpen(false);
@@ -767,46 +800,96 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     }
   }
 
-  // Route a final ambient transcript while the course plays. Pauses ONLY for a
-  // genuine question (or an explicit "Hey Sala" command) — casual speech, noise,
-  // and the narration the mic itself picks up (echo) are filtered out.
-  function handleAmbientResult(text: string) {
-    const raw = (text || "").trim();
-    if (!raw) return;
+  function profileSpokenLocale(): string {
+    return trainingLangRef.current || voiceLocaleRef.current || locale;
+  }
 
-    // Already heard the wake word: this utterance is the question.
-    if (awaitingQuestionRef.current) {
+  function runEarEffect(effect: DriveEarEffect) {
+    if (effect.type === "stop-timeline") {
+      clearResumeTimer();
+      playGenRef.current += 1;
+      driveVoiceRef.current?.hold();
+      cancelSpeech();
+      setPlaying(false);
+      return;
+    }
+    if (effect.type === "speak-ack") {
+      const gen = playGenRef.current;
+      const line = effect.line;
+      const ackLocale = profileSpokenLocale();
+      currentNarrationRef.current = line;
+      const finishCue = () => {
+        if (playGenRef.current !== gen) return;
+        clearResumeTimer();
+        applyEar({ type: "ack-done" });
+      };
+      clearResumeTimer();
+      resumeTimerRef.current = setTimeout(finishCue, WAKE_CUE_WAIT_MS);
+      const voice = driveVoiceRef.current;
+      if (!voice?.speakCue(line, finishCue)) speak(line, finishCue, ackLocale);
+      return;
+    }
+    if (effect.type === "ask") {
       awaitingQuestionRef.current = false;
-      const q = hasWakeWord(raw) ? stripWakeWords(raw) : raw;
-      if (q) handleAssistantQuestion(q);
-      else awaitingQuestionRef.current = true;
+      handleAssistantQuestion(effect.question);
       return;
     }
+    if (effect.type === "resume") resumeAfterAssistant(0);
+  }
 
-    // Explicit wake word → honor any command or question after it.
-    const after = extractAfterWake(raw);
-    if (after !== null) {
-      pauseForAssistant(t("drive.listenQuestion"));
-      if (after) handleAssistantQuestion(after);
-      else awaitingQuestionRef.current = true;
+  // "Sala" stops the lesson at this segment, speaks one random acknowledgement,
+  // then takes the question and continues from the same segment.
+  function applyEar(event: DriveEarEvent) {
+    const prev = earRef.current;
+    const next = stepDriveEar(prev, event, () => {
+      const line = pickWakeAcknowledgement(profileSpokenLocale(), Math.random, lastAckRef.current);
+      lastAckRef.current = line;
+      return line;
+    });
+    const changed = next.state.phase !== prev.phase
+      || next.state.pending !== prev.pending
+      || next.state.barge !== prev.barge
+      || next.state.ack !== prev.ack
+      || next.effects.length > 0;
+    if (!changed) {
+      if (event.type === "heard" && prev.phase === "lesson") handleLessonChatter(event.text);
       return;
     }
+    earRef.current = next.state;
+    awaitingQuestionRef.current = next.state.phase === "question";
+    if (prev.phase === "question" && next.state.phase !== "question") clearResumeTimer();
+    for (const effect of next.effects) runEarEffect(effect);
+    if (next.state.phase === "question" && prev.phase !== "question") armQuestionWaitRef.current();
+  }
 
-    // No wake word: pause ONLY for a real question that isn't the narration echo.
-    if (isLikelyEcho(raw, currentNarrationRef.current)) return;   // the course's own audio
-    if (!isQuestion(raw)) {
-      // A short, unambiguous course command ("pause", "too fast", "I'm lost") works hands-free; everything else is chatter.
-      const heard = routeUtterance(raw, { locale: course?.body_locale || course?.locale || locale });
+  function armQuestionWait() {
+    if (earRef.current.phase !== "question") return;
+    clearResumeTimer();
+    resumeTimerRef.current = setTimeout(() => applyEar({ type: "silence" }), WAKE_QUESTION_WAIT_MS);
+  }
+
+  // No wake word: pause only for a real question that isn't the narration echo.
+  function handleLessonChatter(raw: string) {
+    const text = (raw || "").trim();
+    if (!text || isLikelyEcho(text, currentNarrationRef.current)) return;
+    const current = courseRef.current;
+    if (!isQuestion(text)) {
+      const heard = routeUtterance(text, { locale: current?.body_locale || current?.locale || locale });
       if (heard.type === "none" || heard.type === "question" || heard.type === "stop_listening") return;
-      handleAssistantQuestion(raw);
+      handleAssistantQuestion(text);
       return;
     }
     pauseForAssistant(t("drive.listenQuestion"));
-    handleAssistantQuestion(raw);
+    handleAssistantQuestion(text);
   }
 
   async function startAmbientListening() {
-    if (!autoListenRef.current || !supportsSpeechRecognition()) return;
+    if (!autoListenRef.current) return;
+    if (!supportsSpeechRecognition()) {
+      localEarRef.current = false;
+      driveVoiceRef.current?.setLessonAudible(false);
+      return;
+    }
     if (typeof document !== "undefined" && document.hidden) return;
     if (!micReadyRef.current) {
       const access = await ensureMicAccess();
@@ -824,16 +907,31 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     const rec = new SpeechRecognition();
     rec.lang = localeToBcp47(trainingLangRef.current || locale);
     rec.continuous = true;
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.onresult = (event: any) => {
       const results = event.results || [];
-      const last = results[results.length - 1];
-      if (!last || !last.isFinal) return;
-      const text = (last[0]?.transcript || "").trim();
-      if (text) handleAmbientResult(text);
+      const index = typeof event.resultIndex === "number" ? event.resultIndex : Math.max(0, results.length - 1);
+      let text = "";
+      let final = false;
+      for (let i = index; i < results.length; i += 1) {
+        text += ` ${results[i][0]?.transcript || ""}`;
+        if (results[i].isFinal) final = true;
+      }
+      text = text.trim();
+      if (!text) return;
+      // While waiting for the question, any partial means they are still talking.
+      if (earRef.current.phase === "question") armQuestionWaitRef.current();
+      // Interim "Sala" cancels the lesson immediately. Other partials wait for a final.
+      if (!final && !hasWakeWord(text)) return;
+      handleAmbientRef.current(text);
     };
     rec.onerror = (event: any) => {
       const err = event?.error || "";
+      if (err === "audio-capture") {
+        localEarRef.current = false;
+        driveVoiceRef.current?.setLessonAudible(false);
+        return;
+      }
       if (err === "not-allowed" || err === "service-not-allowed") {
         // Mic permission denied — stop ambient; typed Ask stays available.
         micReadyRef.current = false;
@@ -862,7 +960,11 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     const origEnd = rec.onend;
     rec.onend = (e: any) => { (rec as any).__running = false; origEnd(e); };
     setListening(true);
-    try { rec.start(); } catch { /* already starting */ }
+    try {
+      rec.start();
+      localEarRef.current = true;
+      driveVoiceRef.current?.setLessonAudible(true);
+    } catch { /* already starting */ }
   }
 
   function stopAmbientListening() {
@@ -997,6 +1099,10 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   }, []);
 
   function handleSpokenInput(raw: string, _expectWakeWord: boolean) {
+    if (teachingRef.current || earRef.current.phase !== "lesson") {
+      applyEar({ type: "heard", text: raw.trim(), narration: currentNarrationRef.current });
+      return;
+    }
     stopVoiceRecognition();
     const text = raw.trim();
     const cleaned = text
@@ -1120,6 +1226,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     const intent = routeUtterance(command, { locale: course.body_locale || course.locale || locale });
     const playback = parsePlaybackCommand(command) ?? (intent.type === "playback" ? intent.command : null);
     if (playback) {
+      applyEar({ type: "reset" });
       const say = (key: string, vars?: Record<string, string | number>) => setAssistantAnswer(t(key, vars));
       switch (playback.kind) {
         case "pause":
@@ -1188,6 +1295,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       return;
     }
     if (driveVoiceRef.current) {
+      applyEar({ type: "answering" });
       playGenRef.current++;
       cancelSpeech();
       setPlaying(false);
@@ -1197,6 +1305,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     }
     const local = answerFromCourse(course, seg, command, t);
     setAssistantStatus(t("drive.answeringStatus"));
+    applyEar({ type: "answering" });
     playGenRef.current++;
     cancelSpeech();
     const genSnapshot = playGenRef.current;
@@ -1212,16 +1321,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       setAssistantAnswer(answer);
       speak(answer, () => {
         if (playGenRef.current !== genSnapshot) return;
-        // A short pause for a follow-up (tap the mascot), then say so and go back.
-        clearResumeTimer();
-        setAssistantStatus(t("drive.backToCourse"));
-        resumeTimerRef.current = setTimeout(() => {
-          if (playGenRef.current !== genSnapshot) return;
-          speak(t("drive.backToCourse"), () => {
-            if (playGenRef.current !== genSnapshot) return;
-            resumeAfterAssistant(0);
-          });
-        }, 2500);
+        applyEar({ type: "answer-done" });
       });
     });
   }
@@ -1266,15 +1366,21 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     try { localStorage.setItem(HELP_KEY, "1"); } catch { /* private mode */ }
   }
   useEffect(() => {
-    if (!course) return;
+    if (!course || experience.salaAgent) return;
     try { if (!localStorage.getItem(HELP_KEY)) setHelpOpen(true); } catch { /* private mode */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(course)]);
+  }, [Boolean(course), experience.salaAgent]);
+  useEffect(() => { if (teaching) setHelpOpen(false); }, [teaching]);
 
   const paid = accountReady && loggedIn && tier !== "free";
   const canDrive = experience.showTimer || paid;
   canDriveRef.current = canDrive;
   spokenInputRef.current = handleSpokenInput;
+  handleAmbientRef.current = (text: string) => {
+    applyEar({ type: "heard", text, narration: currentNarrationRef.current });
+  };
+  onAnswerDoneRef.current = () => applyEar({ type: "answer-done" });
+  armQuestionWaitRef.current = armQuestionWait;
   // Sala is always on screen; her state says what the microphone is doing.
   const avatarState: AvatarState = !canDrive ? "signin" : demoEnded ? "ended" : !speechOk ? "unsupported" : micDenied ? "blocked"
     : !autoListen ? "muted" : listening || playing ? "listening" : "idle";
@@ -1309,7 +1415,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   // After the mascot is tapped, tapping anywhere else on the page resumes the lesson.
   useEffect(() => {
     if (!assistantOpen) return;
-    const onTap = (event: MouseEvent) => {
+    const onTap = (event: globalThis.MouseEvent) => {
       const el = event.target as HTMLElement | null;
       if (el?.closest("[data-testid='on-the-go-mascot'], button, a, input, select, textarea")) return;
       stopVoiceRecognition();
@@ -1320,7 +1426,37 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assistantOpen]);
 
-  const langLabel = TRAINING_LOCALE_LABELS[trainingLang] || trainingLang;
+  useEffect(() => {
+    const sync = () => {
+      const native = document.fullscreenElement === avatarRef.current;
+      if (!native && document.fullscreenElement == null) setAvatarFull(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAvatarFull(false);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  async function toggleAvatarFull() {
+    const node = avatarRef.current;
+    const open = avatarFull || document.fullscreenElement === node;
+    if (open) {
+      if (document.fullscreenElement) {
+        try { await document.exitFullscreen(); } catch { /* layout fallback */ }
+      }
+      setAvatarFull(false);
+      return;
+    }
+    setAvatarFull(true);
+    if (!node?.requestFullscreen) return;
+    try { await node.requestFullscreen(); }
+    catch { /* the is-full layout still fills the viewport */ }
+  }
 
   useEffect(() => {
     if (!experience.showTimer || !playing || demoEnded) return;
@@ -1337,6 +1473,25 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     const id = window.setTimeout(() => setSecondsLeft((n) => n - 1), 1000);
     return () => window.clearTimeout(id);
   }, [experience.showTimer, playing, secondsLeft, demoEnded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function skipSegment(delta: number) {
+    const current = courseRef.current;
+    if (!current) return;
+    if (!playingRef.current && !consentRef.current) { setConsentOpen(true); return; }
+    const next = segRef.current + delta;
+    if (next < 0) return;
+    playSeg(current, next);
+  }
+
+  function scrubTo(event: MouseEvent<HTMLDivElement>) {
+    const current = courseRef.current;
+    if (!current?.segments.length) return;
+    if (!playingRef.current && !consentRef.current) { setConsentOpen(true); return; }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = rect.width ? Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) : 0;
+    const index = Math.min(current.segments.length - 1, Math.floor(ratio * current.segments.length));
+    playSeg(current, index);
+  }
 
   async function onTransport() {
     awayPausedRef.current = false;
@@ -1356,23 +1511,104 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
     await playWithXai();
   }
 
+  const pickedRow = searchSource.find((row) => row.id === (pickedId || course?.id || ""));
+  const deckTitle = cleanTitle(course?.title || pickedRow?.title_local || pickedRow?.title || "") || t("drive.chooseCourse");
+  const deckMinutes = course?.duration_min || pickedRow?.duration_min || 0;
+  const liveDrive = teaching && !experience.showTimer && Boolean(course);
+  const wideStage = fill || liveDrive || (!experience.showTimer && canDrive);
+  const stageClass = ["otg-stage", wideStage ? "" : "container", (fill || liveDrive || avatarFull) ? "otg-fill" : "", liveDrive ? "otg-drive-live" : ""].filter(Boolean).join(" ");
+
   return (
     <main
-      className={fill ? "container otg-stage otg-fill" : "container otg-stage"}
-      style={{ maxWidth: fill ? undefined : 720 }}
+      className={stageClass}
+      style={{ maxWidth: wideStage ? undefined : 720 }}
       data-presence={cameraActive && canDrive ? "on" : "off"}
+      data-teaching={liveDrive ? "1" : "0"}
       onDoubleClick={onStageDoubleClick}
     >
       {/* On a phone the camera widget would sit on top of the search box: leave room for it while it is showing. */}
-      <style>{`@media (max-width: 640px) { .otg-stage[data-presence=on] { padding-top: 190px !important; } }`}</style>
+      <style>{`@media (max-width: 640px) { .otg-stage[data-presence=on]:not(.otg-drive-live) { padding-top: 190px !important; } }`}</style>
       <div className="otg-bar">
-        {fill ? (
-          <button type="button" data-testid="on-the-go-exit" aria-label={t("drive.leave")} title={t("drive.leave")} onClick={leaveStage}>✕</button>
+        {(fill || liveDrive) ? (
+          <button type="button" data-testid="on-the-go-exit" aria-label={t("drive.leave")} onClick={liveDrive ? () => stop() : leaveStage}>✕</button>
         ) : null}
       </div>
-      <h1>{t("drive.pageTitle")}</h1>
-      <p className="muted">{t("drive.pageIntro", { total: Math.max(searchRows.length, rows.length) || 200 })}</p>
-      <p className="muted" style={{ fontSize: 14 }}>{t("drive.languageFollowsVoice", { lang: langLabel })}</p>
+      {!experience.showTimer && canDrive ? (
+        <div
+          ref={avatarRef}
+          className={`otg-avatar-host${avatarFull ? " is-full" : ""}`}
+          data-testid="on-the-go-avatar-stage"
+        >
+          <DriveStage
+            language={course?.body_locale || trainingLang || locale}
+            venue={venueArt(voiceLocale || trainingLang || course?.body_locale || locale)}
+          />
+          <button
+            type="button"
+            className="otg-full-toggle"
+            data-testid="on-the-go-fullscreen"
+            aria-pressed={avatarFull}
+            aria-label={t("drive.fullscreen")}
+            onClick={() => { void toggleAvatarFull(); }}
+          >
+            {avatarFull
+              ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+              : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>}
+          </button>
+          {!liveDrive && !avatarFull && (
+            <div className="otg-mini-chrome">
+              <h1 className="otg-mini-title">{t("drive.pageTitle")}</h1>
+              {searchEnabled ? (
+                <OnTheGoCourseSearch
+                  rows={searchSource}
+                  language={searchLanguage}
+                  languageNames={TRAINING_LOCALE_LABELS as Record<string, string>}
+                  query={searchQuery}
+                  onQuery={setSearchQuery}
+                  includeEnglish={includeEnglish}
+                  onIncludeEnglish={(v) => {
+                    setIncludeEnglish(v);
+                    try { localStorage.setItem(INCLUDE_ENGLISH_KEY, v ? "1" : "0"); } catch { /* private mode */ }
+                  }}
+                  allowedIds={allowedIds}
+                  aliases={aliasGroups}
+                  selectedId={pickedId || course?.id || ""}
+                  loading={coursesLoading || searchLoading}
+                  progress={progress}
+                  labels={{
+                    placeholder: t("drive.search.placeholder"), includeEnglish: t("drive.search.includeEnglish"),
+                    readyIn: (lang) => t("drive.search.readyIn", { lang }), otherLangs: (langs) => t("drive.search.otherLangs", { langs }),
+                    englishOnly: t("drive.search.englishOnly"), emptyLang: (lang) => t("drive.search.emptyLang", { lang }),
+                    noMatch: (q) => t("drive.search.noMatch", { q }), count: (n) => t("drive.search.count", { n }),
+                    voiceHint: t("drive.search.voiceHint"), loading: t("drive.loadingCourses"), resume: t("drive.pickerResume"), choose: t("drive.chooseCourse"),
+                    comingSoon: t("drive.search.comingSoon"), all: t("drive.all"), eyesFree: t("drive.eyesFree"),
+                  }}
+                  onSelect={chooseCourse}
+                />
+              ) : null}
+              <button
+                type="button"
+                className="otg-mini-play"
+                aria-label={playing ? t("drive.pause") : t("drive.start")}
+                disabled={demoEnded || !(pickedId || course)}
+                onClick={() => { void onTransport(); }}
+              >
+                {playing
+                  ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
+                  : <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : liveDrive ? (
+        <DriveStage
+          language={course?.body_locale || trainingLang || locale}
+          venue={venueArt(voiceLocale || trainingLang || course?.body_locale || locale)}
+        />
+      ) : (
+      <>
+      <h1 className="otg-mini-title">{t("drive.pageTitle")}</h1>
+      {experience.showTimer ? <p className="muted">{t("drive.pageIntro", { total: Math.max(searchRows.length, rows.length) || 200 })}</p> : null}
       {error && <div className="card" style={{ borderColor: "#ff6b6b" }}><div className="muted">{friendlyError(error, t("error.offline"))}</div></div>}
 
       {!accountReady && !experience.showTimer && <p className="muted">{t("drive.loading")}</p>}
@@ -1400,7 +1636,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       )}
 
       {canDrive && (
-        <div className="card" style={{ borderColor: "#0ea5e9", background: "#0b1020", color: "#e8ecf6" }}>
+        <div className="card otg-deck">
           {searchEnabled ? (
             <OnTheGoCourseSearch
               rows={searchSource}
@@ -1424,7 +1660,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
                 englishOnly: t("drive.search.englishOnly"), emptyLang: (lang) => t("drive.search.emptyLang", { lang }),
                 noMatch: (q) => t("drive.search.noMatch", { q }), count: (n) => t("drive.search.count", { n }),
                 voiceHint: t("drive.search.voiceHint"), loading: t("drive.loadingCourses"), resume: t("drive.pickerResume"), choose: t("drive.chooseCourse"),
-                comingSoon: t("drive.search.comingSoon"),
+                comingSoon: t("drive.search.comingSoon"), all: t("drive.all"), eyesFree: t("drive.eyesFree"),
               }}
               onSelect={chooseCourse}
             />
@@ -1463,47 +1699,34 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
                 border: 0, background: "transparent", cursor: "pointer",
               }}
             >
-              <span
-                aria-hidden
-                style={{
-                  width: 196, height: 196, borderRadius: "50%",
-                  display: "grid", placeItems: "center",
-                  border: "2px solid rgba(212,184,138,.85)",
-                  boxShadow: playing ? "0 0 0 10px rgba(212,184,138,.18), 0 0 28px rgba(212,184,138,.45)" : "0 0 0 8px rgba(212,184,138,.12)",
-                  animation: playing ? "sala-ring 1.1s ease-in-out infinite" : "none",
-                }}
-              >
-                <img src="/mascots/sala-gold-cutout.png" alt="" width={64} height={168} style={{ objectFit: "contain", height: 168, width: "auto" }} />
-              </span>
-              <style>{`@keyframes sala-ring { 50% { transform: scale(1.06); } }`}</style>
+              <SalaStage
+                playing={playing}
+                speech={course?.segments[seg] ? `${course.segments[seg].heading}. ${course.segments[seg].text}` : ""}
+                language={course?.body_locale || course?.locale || locale}
+              />
             </button>
           ) : (
-            <div
-              aria-hidden
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                width: "100%", minHeight: 180, margin: "16px 0",
-                borderRadius: 16, background: "#070b14",
-              }}
-            >
-              <DriveStageLook look="bars" playing={playing} />
-            </div>
-          )}
-
-          {!experience.showTimer && (
-          <button
-            type="button"
-            aria-label={playing ? t("drive.pause") : t("drive.start")}
-            onClick={() => { void onTransport(); }}
-            disabled={demoEnded || !(pickedId || course)}
-            style={{
-              width: "100%", minHeight: 72, fontSize: 28, fontWeight: 700,
-              borderRadius: 16, border: 0, cursor: "pointer",
-              background: playing ? "#f59e0b" : "#16a34a", color: "#fff",
-            }}
-          >
-            {playing ? t("drive.pause") : t("drive.start")}
-          </button>
+            <DrivePlayer
+              title={deckTitle}
+              heading={course?.segments[seg]?.heading || ""}
+              index={course ? seg + 1 : 0}
+              total={course?.segments.length || 0}
+              durationMin={deckMinutes}
+              playing={playing}
+              speech={course?.segments[seg] ? `${course.segments[seg].heading}. ${course.segments[seg].text}` : ""}
+              language={course?.body_locale || course?.locale || locale}
+              playLabel={playing ? t("drive.pause") : t("drive.start")}
+              prevLabel={t("drive.prevSegment")}
+              nextLabel={t("drive.nextSegment")}
+              roadLabel={t("drive.eyesOnRoad")}
+              canPlay={!demoEnded && Boolean(pickedId || course)}
+              canPrev={Boolean(course) && seg > 0}
+              canNext={Boolean(course)}
+              onPlay={() => { void onTransport(); }}
+              onPrev={() => skipSegment(-1)}
+              onNext={() => skipSegment(1)}
+              onScrub={scrubTo}
+            />
           )}
           {voiceLive && (
             <p className="muted" style={{ marginTop: 10, fontSize: 14 }}>{t("drive.voiceAgentOn")}</p>
@@ -1532,14 +1755,14 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
         </div>
       )}
 
-      <div style={{ position: "fixed", left: 18, bottom: 18, zIndex: 50, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
-        {canDrive && assistantOpen && assistantStatus && (
-          <div role="status" aria-live="polite" style={{ maxWidth: 240, padding: "8px 12px", borderRadius: 12, background: "#0b1020", color: "#e8ecf6", fontSize: 14, boxShadow: "0 6px 18px rgba(0,0,0,.35)" }}>
-            {assistantStatus}
-          </div>
-        )}
-      </div>
-      {canDrive && consentOpen && (
+      </>
+      )}
+      {canDrive && !liveDrive && !avatarFull && assistantOpen && assistantStatus && (
+        <div role="status" aria-live="polite" style={{ position: "fixed", left: 18, bottom: 18, zIndex: 50, maxWidth: 240, padding: "8px 12px", borderRadius: 12, background: "#0b1020", color: "#e8ecf6", fontSize: 14, boxShadow: "0 6px 18px rgba(0,0,0,.35)" }}>
+          {assistantStatus}
+        </div>
+      )}
+      {canDrive && consentOpen && !avatarFull && (
         <OnTheGoConsent
           labels={{
             title: t("drive.consent.title"), body: t("drive.consent.body"), headphones: t("drive.useHeadphones"),
@@ -1550,6 +1773,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       )}
       {canDrive && (
         <OnTheGoPresence
+          concealed={liveDrive || avatarFull}
           key={consent || "pending"}   // re-reads the camera preference after the learner chooses
           active={cameraActive}
           micOn={autoListen}
@@ -1570,7 +1794,7 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
           menu={{
             voiceSlot,
             onFullscreen: canFullscreen || !fill ? () => (canFullscreen ? toggleFullscreen() : setFill(true)) : undefined,
-            onHelp: experience.mode !== "demo" ? () => setHelpOpen(true) : undefined,
+            onHelp: experience.showTimer ? () => setHelpOpen(true) : undefined,
             onPrivacy: consent && !consentOpen ? reopenConsent : undefined,
             headphoneHint: t("drive.useHeadphones"),
             labels: {
@@ -1591,6 +1815,115 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   );
 }
 
+
+function clockFromMinutes(fraction: number, durationMin: number): string {
+  const seconds = Math.max(0, Math.round(durationMin * 60 * fraction));
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function DriveStage({ language, venue }: { language: string; venue: string | null }) {
+  return (
+    <div className="otg-drive-stage" data-testid="on-the-go-drive-stage">
+      {venue ? (
+        // eslint-disable-next-line @next/next/no-img-element -- full-bleed landmark, no caption
+        <img className="otg-drive-venue" src={venue} alt="" />
+      ) : null}
+      <div className="otg-drive-veil" aria-hidden />
+      <div className="otg-hero otg-hero-live">
+        <SalaSynapseBrain />
+        <SalaTalkingMascot className="otg-hero-sala" language={language} alt="" />
+      </div>
+    </div>
+  );
+}
+
+function SalaStage({ playing, speech, language }: { playing: boolean; speech: string; language: string }) {
+  return (
+    <div className="otg-hero" data-speaking={playing ? "1" : "0"}>
+      <SalaSynapseBrain speaking={playing} />
+      <SalaTalkingMascot className="otg-hero-sala" speaking={playing} text={speech} language={language} alt="" />
+    </div>
+  );
+}
+
+function DrivePlayer({
+  title, heading, index, total, durationMin, playing, speech, language, playLabel, prevLabel, nextLabel, roadLabel,
+  canPlay, canPrev, canNext, onPlay, onPrev, onNext, onScrub,
+}: {
+  title: string;
+  heading: string;
+  index: number;
+  total: number;
+  durationMin: number;
+  playing: boolean;
+  speech: string;
+  language: string;
+  playLabel: string;
+  prevLabel: string;
+  nextLabel: string;
+  roadLabel: string;
+  canPlay: boolean;
+  canPrev: boolean;
+  canNext: boolean;
+  onPlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onScrub: (event: MouseEvent<HTMLDivElement>) => void;
+}) {
+  const place = total > 0 ? Math.min(1, (Math.max(index, 1) - 1) / total) : 0;
+  const pct = `${Math.round(place * 1000) / 10}%`;
+  const part = total > 0 ? `${heading ? `${heading} ` : ""}(${index}/${total})` : "";
+  return (
+    <div className="otg-player">
+      <SalaStage playing={playing} speech={speech} language={language} />
+      <h2 className="otg-now">{title}</h2>
+      {part ? <p className="otg-part">{part}</p> : null}
+      <div
+        className="otg-scrub"
+        role="slider"
+        tabIndex={0}
+        aria-valuemin={0}
+        aria-valuemax={Math.max(total, 1)}
+        aria-valuenow={total ? index : 0}
+        aria-valuetext={part || title}
+        onClick={onScrub}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight") onNext();
+          if (event.key === "ArrowLeft") onPrev();
+        }}
+      >
+        <span className="otg-scrub-track" />
+        <span className="otg-scrub-fill" style={{ width: pct }} />
+        <span className="otg-scrub-thumb" style={{ left: pct }} />
+      </div>
+      <div className="otg-times">
+        <span>{durationMin ? clockFromMinutes(place, durationMin) : (total ? String(index) : "00:00")}</span>
+        <span>{durationMin ? clockFromMinutes(1, durationMin) : (total ? String(total) : "00:00")}</span>
+      </div>
+      <div className="otg-transport">
+        <button type="button" className="otg-skip" aria-label={prevLabel} disabled={!canPrev} onClick={onPrev}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M6 6h2v12H6zM20 6v12L9 12z" /></svg>
+        </button>
+        <button type="button" className="otg-play" data-playing={playing ? "1" : "0"} aria-label={playLabel} disabled={!canPlay} onClick={onPlay}>
+          {playing
+            ? <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
+            : <svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>}
+        </button>
+        <button type="button" className="otg-skip" aria-label={nextLabel} disabled={!canNext} onClick={onNext}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M16 6h2v12h-2zM4 6v12l11-6z" /></svg>
+        </button>
+      </div>
+      <p className="otg-road">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+          <path d="M4 15h16M6.5 15l1.2-4.2A2 2 0 0 1 9.6 9.2h4.8a2 2 0 0 1 1.9 1.6L17.5 15" stroke="#67e8f9" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="7.5" cy="16.5" r="1.4" fill="#67e8f9" />
+          <circle cx="16.5" cy="16.5" r="1.4" fill="#67e8f9" />
+        </svg>
+        {roadLabel}
+      </p>
+    </div>
+  );
+}
 
 function answerFromCourse(
   course: AudioCourse,

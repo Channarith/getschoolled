@@ -6,6 +6,7 @@
  */
 
 import { getLiveVoiceEngine } from "./liveVoiceEngine";
+import { noteSalaSpeaking } from "./tts";
 import { getXaiVoiceStatus, mintXaiVoiceToken, connectXaiVoiceSession, appendInputAudio, closeXaiVoiceSession, sendTextTurn, xaiSpeaksLocale } from "./xaiVoice";
 
 const BLUETOOTH_INPUT = /bluetooth|airpod|headset|hands-free|handset|beats|bose/i;
@@ -25,14 +26,18 @@ export type DriveVoiceCallbacks = {
   onSpeaking?: (speaking: boolean) => void;
   /** The learner interrupted, and the agent's answer has finished. */
   onAnswerDone?: () => void;
+  /** Learner transcript. Partials are included once they contain the wake word. */
+  onHeard?: (text: string) => void;
 };
 
 export type DriveVoiceSession = {
   stop: () => void;
-  /** While the lesson is audible, quiet audio is not sent, so the tutor does not answer the narration. */
+  /** While the page's own ear is listening, mic audio is not uploaded, so echo cannot barge the lesson. */
   setLessonAudible: (audible: boolean) => void;
   /** Read one lesson segment. onDone runs only if the learner did not interrupt. */
   speakLesson: (text: string, onDone?: () => void) => boolean;
+  /** Say one exact line in this same voice. onDone runs when that line finishes. */
+  speakCue: (text: string, onDone?: () => void) => boolean;
   /** Ask the voice agent. The lesson does not advance when the answer ends. */
   ask: (text: string) => void;
   /** Stop the current spoken turn without advancing the lesson. */
@@ -151,17 +156,19 @@ export async function startDriveVoice(
 
   let ws: WebSocket | null = null;
   let nextAt = 0;
-  let micRms = 0;
   let speaking = false;
-  let lessonAudible = false;
+  let lessonAudible = true;
   let endTimer = 0;
   let lessonDone: (() => void) | null = null;
   let awaitingAnswer = false;
   const playing = new Set<AudioBufferSourceNode>();
 
+  let spokenLine = "";
+
   const noteSpeaking = (on: boolean) => {
     if (speaking === on) return;
     speaking = on;
+    noteSalaSpeaking(on, on ? spokenLine : undefined);
     callbacks.onSpeaking?.(on);
   };
 
@@ -218,15 +225,7 @@ export async function startDriveVoice(
   };
 
   const sendMic = (samples: Float32Array) => {
-    let sum = 0;
-    let n = 0;
-    for (let i = 0; i < samples.length; i += 8) {
-      sum += samples[i] * samples[i];
-      n += 1;
-    }
-    micRms = micRms * 0.65 + Math.sqrt(sum / Math.max(1, n)) * 0.35;
-    if (!ws) return;
-    if (lessonAudible && micRms < 0.035) return;
+    if (!ws || lessonAudible) return;
     appendInputAudio(ws, pcm16Base64(resample(samples, ctx.sampleRate, 24000)));
   };
 
@@ -252,15 +251,17 @@ export async function startDriveVoice(
     },
     onEvent: (event) => {
       const type = String(event.type || "");
-      if (type === "input_audio_buffer.speech_started" && playing.size && micRms >= 0.035) {
-        awaitingAnswer = true;
-        lessonDone = null;
-        clearPlayback();
+      if (type === "input_audio_buffer.speech_started") {
+        // Any noise is not the wake word. The lesson keeps playing until "Sala".
+        return;
       }
-      if (type.endsWith("transcription.completed") || type.endsWith("input_audio_transcription.completed")) {
-        const said = String(event.transcript || event.text || "");
-        if (said) callbacks.onUser?.(said);
-      }
+      const final = type.endsWith("transcription.completed") || type.endsWith("input_audio_transcription.completed");
+      const partial = type.endsWith("transcription.delta") || type.endsWith("input_audio_transcription.delta");
+      if (!final && !partial) return;
+      const said = String(event.transcript || event.text || event.delta || "").trim();
+      if (!said) return;
+      if (final) callbacks.onUser?.(said);
+      if (final || /sala/i.test(said)) callbacks.onHeard?.(said);
     },
     onError: () => callbacks.onStatus?.("The voice tutor disconnected. The lesson audio continues."),
     onClose: () => {
@@ -272,19 +273,27 @@ export async function startDriveVoice(
     },
   });
 
+  const sayLine = (text: string, prompt: string, onDone: (() => void) | null): boolean => {
+    const line = text.trim();
+    if (!line || !ws || ws.readyState !== WebSocket.OPEN) return false;
+    spokenLine = line;
+    awaitingAnswer = false;
+    lessonDone = onDone;
+    clearPlayback();
+    cancelResponse();
+    sendTextTurn(ws, `${prompt}\n\n${line}`);
+    return true;
+  };
+
   return {
     setLessonAudible(audible: boolean) {
       lessonAudible = audible;
     },
     speakLesson(text: string, onDone?: () => void) {
-      const line = text.trim();
-      if (!line || !ws || ws.readyState !== WebSocket.OPEN) return false;
-      awaitingAnswer = false;
-      lessonDone = onDone || null;
-      clearPlayback();
-      cancelResponse();
-      sendTextTurn(ws, `Read this lesson segment aloud, then stop. Do not ask a question.\n\n${line}`);
-      return true;
+      return sayLine(text, "Read this lesson segment aloud, then stop. Do not add a question.", onDone || null);
+    },
+    speakCue(text: string, onDone?: () => void) {
+      return sayLine(text, "Say exactly these words, then stop. Do not add anything.", onDone || null);
     },
     ask(text: string) {
       const line = text.trim();

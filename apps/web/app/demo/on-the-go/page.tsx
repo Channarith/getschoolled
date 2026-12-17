@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { DriveVenue } from "../../components/ClassVenue";
 import DemoTutorial from "../../components/DemoTutorial";
 import DemoVoiceSelect from "../../components/DemoVoiceSelect";
 import OnTheGo from "../../components/OnTheGo";
@@ -26,6 +27,7 @@ export default function OnTheGoDemoPage() {
           "Tap the ? button any time to see this again.",
         ]}
       />
+      <DriveVenue />
       <OnTheGo mode="demo" voiceSlot={<DemoVoiceSelect />} />
     </main>
   );

@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cleanTitle, type Progress } from "../lib/onTheGoCatalog";
-import { badgeFor, rankCourses, windowRows, type SearchRow } from "../lib/onTheGoSearch";
+import { rankCourses, windowRows, type SearchRow } from "../lib/onTheGoSearch";
 
-const ROW_H = 56;
+const ROW_H = 64;
 /** About six rows: the last one is cut off on purpose so it is clear the list scrolls. */
-const LIST_H = 308;
+const LIST_H = 352;
 
 type Props = {
   rows: SearchRow[];
@@ -31,6 +31,8 @@ type Props = {
     voiceHint: string; loading: string; resume: string; choose: string;
     /** Badge on a topic the catalog lists but has no course for yet. Falls back to English. */
     comingSoon?: string;
+    all?: string;
+    eyesFree?: string;
   };
   onSelect: (id: string) => void;
 };
@@ -39,8 +41,18 @@ type Props = {
  * One closed dropdown showing the current course. Opening it shows a short scrollable list with a type-to-filter box on top.
  * Ranking and the "Ready in <language>" badge come from the pre-translated search; the list is windowed so the full catalog stays fast.
  */
+function Headphones({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path d="M4.5 13.5a7.5 7.5 0 0 1 15 0" stroke="#3ec6ff" strokeWidth="1.8" strokeLinecap="round" />
+      <rect x="3" y="13" width="4.2" height="6.5" rx="1.4" fill="#3ec6ff" />
+      <rect x="16.8" y="13" width="4.2" height="6.5" rx="1.4" fill="#3ec6ff" />
+    </svg>
+  );
+}
+
 export default function OnTheGoCourseSearch({
-  rows, language, languageNames, query, onQuery, includeEnglish, onIncludeEnglish, allowedIds, aliases, selectedId, loading, progress, labels, onSelect,
+  rows, language, query, onQuery, includeEnglish, allowedIds, aliases, selectedId, loading, progress, labels, onSelect,
 }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -49,19 +61,29 @@ export default function OnTheGoCourseSearch({
   const [open, setOpen] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [active, setActive] = useState(-1);
+  const [chip, setChip] = useState("all");
 
-  const shown = useMemo(
+  const ranked = useMemo(
     () => rankCourses(rows, query, { language, includeEnglish, allowedIds, aliases }),
     [rows, query, language, includeEnglish, allowedIds, aliases],
   );
-  const pool = useMemo(() => (allowedIds ? rows.filter((r) => allowedIds.includes(r.id)) : rows).filter((r) => !r.planned), [rows, allowedIds]);
-  const readyCount = useMemo(() => pool.filter((r) => language === "en" || r.ready).length, [pool, language]);
-  const langName = languageNames[language] || language;
-  const noneReady = language !== "en" && !loading && pool.length > 0 && readyCount === 0;
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const name = (row.category || "").trim();
+      if (!name || row.planned) continue;
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name]) => name);
+  }, [rows]);
+  const shown = useMemo(
+    () => (chip === "all" ? ranked : ranked.filter((row) => (row.category || "").trim() === chip)),
+    [ranked, chip],
+  );
   const current = useMemo(() => rows.find((r) => r.id === selectedId), [rows, selectedId]);
   const currentTitle = current ? cleanTitle(current.title_local || current.title) : "";
 
-  useEffect(() => { setScrollTop(0); setActive(-1); if (listRef.current) listRef.current.scrollTop = 0; }, [query, language, includeEnglish, open]);
+  useEffect(() => { setScrollTop(0); setActive(-1); if (listRef.current) listRef.current.scrollTop = 0; }, [query, language, includeEnglish, open, chip]);
 
   // A spoken "search for ..." sets the query from outside: show the results.
   useEffect(() => { if (query) setOpen(true); }, [query]);
@@ -134,26 +156,18 @@ export default function OnTheGoCourseSearch({
       <button
         ref={triggerRef} type="button" data-testid="otg-trigger"
         role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls="otg-search-popup" aria-label={labels.choose}
+        className="otg-combo"
         onClick={() => setOpen((v) => !v)} onKeyDown={onTriggerKeyDown}
-        style={{
-          width: "100%", minHeight: 48, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, cursor: "pointer",
-          padding: "0 14px", borderRadius: 12, border: "1.5px solid rgba(212,175,55,.8)", background: "#101820", color: "#f4fbff", fontSize: 16, textAlign: "start",
-        }}
       >
-        <span dir="auto" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 650 }}>
-          {currentTitle || (loading ? labels.loading : labels.choose)}
+        <span className="otg-combo-lead">
+          <Headphones size={18} />
+          <span dir="auto">{currentTitle || (loading ? labels.loading : labels.placeholder || labels.choose)}</span>
         </span>
-        <span aria-hidden style={{ color: "#d4af37", flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }}>▾</span>
+        <span className="otg-chevron" aria-hidden>▾</span>
       </button>
 
       {open && (
-        <div
-          id="otg-search-popup" data-testid="otg-search-popup"
-          style={{
-            position: "absolute", left: 0, right: 0, top: "calc(100% + 6px)", zIndex: 30, display: "flex", flexDirection: "column", gap: 8,
-            padding: 10, borderRadius: 14, background: "#0b1020", border: "1.5px solid rgba(212,175,55,.85)", boxShadow: "0 14px 34px rgba(0,0,0,.5)",
-          }}
-        >
+        <div id="otg-search-popup" data-testid="otg-search-popup" className="otg-popup">
           <input
             ref={inputRef} type="search" value={query} data-testid="otg-search-input"
             onChange={(e) => onQuery(e.target.value)} onKeyDown={onKeyDown}
@@ -161,23 +175,18 @@ export default function OnTheGoCourseSearch({
             aria-controls="otg-search-list" aria-autocomplete="list"
             aria-activedescendant={active >= 0 && shown[active] ? `otg-opt-${shown[active].id}` : undefined}
             enterKeyHint="search" autoComplete="off" spellCheck={false} dir="auto"
-            style={{ minHeight: 42, borderRadius: 10, border: "1.5px solid rgba(212,175,55,.6)", background: "#101820", color: "#f4fbff", fontSize: 16, padding: "0 12px" }}
           />
-          {language !== "en" && (
-            <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer", fontSize: 12, color: "#9fbac2" }}>
-              <input
-                type="checkbox" data-testid="otg-include-english" checked={includeEnglish}
-                onChange={(e) => onIncludeEnglish(e.target.checked)}
-              />
-              {labels.includeEnglish}
-            </label>
+          {categories.length > 0 && (
+            <div className="otg-chips" role="group" aria-label={labels.all || "All"}>
+              <button type="button" className="otg-chip" aria-pressed={chip === "all"} onClick={() => setChip("all")}>{labels.all || "All"}</button>
+              {categories.map((name) => (
+                <button key={name} type="button" className="otg-chip" aria-pressed={chip === name} onClick={() => setChip(name)}>{name}</button>
+              ))}
+            </div>
           )}
           <div role="status" aria-live="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
             {loading ? labels.loading : labels.count(shown.length)}
           </div>
-          {noneReady && (
-            <p data-testid="otg-empty-language" className="muted" style={{ margin: 0, fontSize: 13 }}>{labels.emptyLang(langName)}</p>
-          )}
           <div
             ref={listRef} id="otg-search-list" role="listbox" aria-label={labels.choose} data-testid="otg-search-list"
             onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
@@ -188,46 +197,27 @@ export default function OnTheGoCourseSearch({
                 const index = win.start + k;
                 const selected = r.id === selectedId;
                 const saved = progress.courses[r.id];
-                const badge = badgeFor(r, language);
                 const soon = Boolean(r.planned);
                 const text = r.title_local || r.title;
                 return (
                   <div key={r.id} id={`otg-opt-${r.id}`} role="option" aria-selected={selected} style={{ height: ROW_H, boxSizing: "border-box", padding: "3px 0" }}>
                     <button
-                      type="button" data-testid={`otg-course-${r.id}`} data-active={index === active ? "1" : undefined}
+                      type="button" className="otg-option" data-testid={`otg-course-${r.id}`} data-active={index === active ? "1" : undefined}
+                      data-on={selected || index === active ? "1" : undefined}
                       data-planned={soon ? "1" : undefined} aria-disabled={soon || undefined} onClick={() => { if (!soon) choose(r.id); }}
-                      style={{
-                        width: "100%", height: "100%", textAlign: "start", cursor: soon ? "default" : "pointer", opacity: soon ? 0.62 : 1, padding: "4px 10px", borderRadius: 10,
-                        border: `1.5px solid ${selected || index === active ? "#d4af37" : "rgba(212,175,55,.25)"}`,
-                        background: selected ? "rgba(212,175,55,.14)" : "#101820", color: "#f4fbff",
-                        display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center",
-                      }}
                     >
-                      <span style={{ display: "grid", gap: 1, minWidth: 0 }}>
-                        <span dir="auto" style={{ fontSize: 15, fontWeight: 650, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cleanTitle(text)}</span>
-                        <span style={{ fontSize: 11, color: "#9fbac2", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {[r.category, r.duration_min ? `${r.duration_min} min` : ""].filter(Boolean).join(" · ")}
+                      <span className="otg-phones" aria-hidden><Headphones size={18} /></span>
+                      <span style={{ display: "grid", gap: 1, minWidth: 0, flex: 1 }}>
+                        <span dir="auto" style={{ fontSize: 14, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cleanTitle(text)}</span>
+                        <span style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 11, color: "#9fb6c9", overflow: "hidden" }}>
+                          {r.duration_min ? <span>{r.duration_min} min</span> : null}
+                          {!soon && labels.eyesFree ? <span className="otg-eyes">{labels.eyesFree}</span> : null}
                         </span>
                       </span>
                       <span style={{ display: "grid", gap: 2, justifyItems: "end", flexShrink: 0 }}>
                         {soon && (
                           <span data-testid={`otg-soon-${r.id}`} style={{ fontSize: 10, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap", background: "rgba(212,175,55,.14)", color: "#e8d28a", border: "1px solid rgba(212,175,55,.45)" }}>
                             {labels.comingSoon || "Coming soon"}
-                          </span>
-                        )}
-                        {!soon && language !== "en" && (
-                          <span
-                            data-testid={`otg-badge-${r.id}`} data-kind={badge.kind}
-                            style={{
-                              fontSize: 10, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
-                              background: badge.kind === "ready" ? "rgba(34,197,94,.18)" : "rgba(148,163,184,.15)",
-                              color: badge.kind === "ready" ? "#86efac" : "#cbd5e1",
-                              border: `1px solid ${badge.kind === "ready" ? "rgba(34,197,94,.5)" : "rgba(148,163,184,.35)"}`,
-                            }}
-                          >
-                            {badge.kind === "ready" ? labels.readyIn(langName)
-                              : badge.kind === "other" ? labels.otherLangs(badge.languages.map((l) => languageNames[l] || l).join(", "))
-                              : labels.englishOnly}
                           </span>
                         )}
                         {saved && saved.seg > 0 && (
@@ -243,7 +233,6 @@ export default function OnTheGoCourseSearch({
           {!loading && shown.length === 0 && (
             <p data-testid="otg-no-match" className="muted" style={{ margin: 0 }}>{labels.noMatch(query.trim())}</p>
           )}
-          <span style={{ fontSize: 11, color: "#9fbac2" }}>{labels.voiceHint}</span>
         </div>
       )}
     </div>

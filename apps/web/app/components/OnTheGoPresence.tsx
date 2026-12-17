@@ -30,6 +30,8 @@ type Props = {
   onSalaActivate: () => void;
   /** Demo timer (anonymous demo only): shown in the widget bar. */
   timer?: { label: string; ended: boolean; ariaLabel: string };
+  /** Driving lesson: keep the camera running, but show none of the widget's words. */
+  concealed?: boolean;
   /** Everything else lives in the three-dot menu. */
   menu: {
     voiceSlot?: ReactNode;
@@ -63,7 +65,7 @@ const TIP: Record<PresenceState, string> = {
  */
 export default function OnTheGoPresence({
   active, micOn, micAvailable, listening, onToggleMic, onAway, onBack, onState,
-  salaState, salaLabel, salaAriaLabel, signInHref, onSalaActivate, timer, menu,
+  salaState, salaLabel, salaAriaLabel, signInHref, onSalaActivate, timer, menu, concealed = false,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -251,6 +253,7 @@ export default function OnTheGoPresence({
       data-widget="combined"
       data-state={state}
       data-minimized={minimized ? "1" : "0"}
+      aria-hidden={concealed || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -258,6 +261,7 @@ export default function OnTheGoPresence({
         position: "fixed", zIndex: 55, ...style, width: minimized ? "auto" : 148, maxWidth: "calc(100vw - 8px)", touchAction: "manipulation",
         background: "#0b1020", border: "1.5px solid rgba(212,175,55,.85)", borderRadius: 14,
         boxShadow: "0 6px 20px rgba(0,0,0,.35)", padding: 6, userSelect: "none",
+        opacity: concealed ? 0 : 1, pointerEvents: concealed ? "none" : undefined,
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 28 }}>
@@ -318,7 +322,7 @@ export default function OnTheGoPresence({
         </div>
       </div>
 
-      {menuOpen && (
+      {menuOpen && !concealed && (
         <div
           role="menu" aria-label={L.menu} data-testid="on-the-go-widget-menu-list"
           style={{
