@@ -7,6 +7,8 @@
 // elapsed timer, live captions of what's being said, and floating chat bubbles.
 
 import { useEffect, useRef, useState } from "react";
+import SalaSynapseBrain from "./SalaSynapseBrain";
+import SalaTalkingMascot from "./SalaTalkingMascot";
 
 export type PresenterMessage = { role: string; text: string };
 
@@ -15,6 +17,9 @@ export type AiPresenterProps = {
   name?: string;
   persona?: string;
   caption?: string;
+  /** Line Sala is speaking. Drives the mouth even when captions are hidden. */
+  speech?: string;
+  language?: string;
   avatarSrc?: string;
   live?: boolean;
   muted?: boolean;
@@ -36,8 +41,8 @@ function useElapsed(): string {
 }
 
 export default function AiPresenter({
-  speaking, name = "AI Instructor", persona, caption,
-  avatarSrc = "/salareen-mascot.webp", live = true, muted, onToggleMute, messages = [],
+  speaking, name = "AI Instructor", persona, caption, speech, language = "en",
+  avatarSrc = "/mascots/talk/rest.png", live = true, muted, onToggleMute, messages = [],
 }: AiPresenterProps) {
   const elapsed = useElapsed();
   const recent = messages.slice(-2);
@@ -48,9 +53,20 @@ export default function AiPresenter({
 
       {/* Animated stage */}
       <div className="ai-presenter__stage">
+        <SalaSynapseBrain speaking={speaking} />
         <div className="ai-presenter__glow" />
-        {/* eslint-disable-next-line @next/next/no-img-element -- small static mascot; next/image adds no value in this animated tile */}
-        <img className="ai-presenter__avatar" src={avatarSrc} alt={name} draggable={false} />
+        {avatarSrc === "/mascots/talk/rest.png" ? (
+          <SalaTalkingMascot
+            className="ai-presenter__avatar"
+            speaking={speaking}
+            text={speech || caption || ""}
+            language={language}
+            alt={name}
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element -- caller-supplied portrait
+          <img className="ai-presenter__avatar" src={avatarSrc} alt={name} draggable={false} />
+        )}
 
         {/* Top bar: LIVE + timer */}
         <div className="ai-presenter__top">
@@ -107,8 +123,8 @@ export default function AiPresenter({
 }
 
 const PRESENTER_CSS = `
-.ai-presenter { border-radius: 16px; overflow: hidden; border: 1px solid #23304f;
-  background: #060a17; box-shadow: 0 10px 30px rgba(0,0,0,0.35); }
+.ai-presenter { border-radius: 16px; overflow: hidden; border: 1px solid rgba(212,175,55,0.85);
+  background: #0a1628; box-shadow: 0 0 0 1px rgba(103,232,249,0.18), 0 10px 30px rgba(0,0,0,0.35); }
 .ai-presenter__stage { position: relative; aspect-ratio: 16 / 9; display: flex;
   align-items: center; justify-content: center; overflow: hidden;
   background: radial-gradient(120% 120% at 50% 20%, #1b2a5a 0%, #0a1330 55%, #060a17 100%); }
@@ -119,7 +135,7 @@ const PRESENTER_CSS = `
 .ai-presenter__avatar { position: relative; z-index: 2; height: 82%; max-width: 82%;
   object-fit: contain; filter: drop-shadow(0 8px 20px rgba(0,0,0,0.5));
   animation: aiBob 4s ease-in-out infinite; }
-.ai-presenter[data-speaking="1"] .ai-presenter__avatar { animation: aiTalk 0.5s ease-in-out infinite; }
+.ai-presenter[data-speaking="1"] .ai-presenter__avatar { animation: aiBob 3.2s ease-in-out infinite; }
 .ai-presenter__top { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 3;
   display: flex; align-items: center; justify-content: space-between; }
 .ai-presenter__live { display: inline-flex; align-items: center; gap: 6px; background: #e11d48;

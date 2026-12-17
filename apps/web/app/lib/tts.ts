@@ -223,6 +223,50 @@ let _serverTone = "";          // chosen tone id (professional, cute, anime, ble
 let _epoch = 0;
 let _inflight: AbortController | null = null;
 
+type SalaSpeakingListener = (speaking: boolean) => void;
+const _salaSpeakingListeners = new Set<SalaSpeakingListener>();
+let _salaSpeaking = false;
+let _salaLine = "";
+
+function setSalaSpeaking(on: boolean): void {
+  if (_salaSpeaking === on) return;
+  _salaSpeaking = on;
+  for (const listener of _salaSpeakingListeners) listener(on);
+}
+
+/** Audio that does not go through speakNaturally (the drive-voice tutor). */
+export function noteSalaSpeaking(on: boolean, text?: string): void {
+  if (on && text != null) _salaLine = text;
+  setSalaSpeaking(on);
+  if (!on) _salaLine = "";
+}
+
+export type SalaMouthClock = {
+  speaking: boolean;
+  text: string;
+  /** 0–1 across the server-audio clip once its duration is known. Null while the clock should free-run at 30fps. */
+  progress: number | null;
+};
+
+/** What Sala is saying right now, plus playback progress when neural audio is on the clock. */
+export function salaMouthClock(): SalaMouthClock {
+  const audio = _currentAudio;
+  let progress: number | null = null;
+  if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+    progress = Math.min(1, Math.max(0, audio.currentTime / audio.duration));
+  }
+  return { speaking: _salaSpeaking, text: _salaLine, progress };
+}
+
+/** True while the current `speakNaturally` utterance is in flight. */
+export function subscribeSalaSpeaking(listener: SalaSpeakingListener): () => void {
+  _salaSpeakingListeners.add(listener);
+  listener(_salaSpeaking);
+  return () => {
+    _salaSpeakingListeners.delete(listener);
+  };
+}
+
 // Chrome (and some Chromium browsers) silently STOP speechSynthesis after ~15s
 // of continuous speaking — even when the narration is split into many short
 // queued utterances. That cuts a slide's narration off mid-sentence AND stalls
@@ -333,6 +377,7 @@ export function cancelSpeech(): void {
     try { window.speechSynthesis.cancel(); window.speechSynthesis.resume(); } catch { /* */ }
   }
   stopServerAudio();
+  setSalaSpeaking(false);
 }
 
 // Fetch one MP3 for the whole text and play it. Resolves true if it played (or
@@ -500,12 +545,15 @@ export function speakNaturally(text: string, opts: SpeakOptions): void {
   _epoch++;
   stopServerAudio();
   const myEpoch = _epoch;   // invalidated by any cancelSpeech() after this point
+  _salaLine = text || "";
   let finished = false;
   const done = () => {
     if (finished) return;
     finished = true;
+    if (_epoch === myEpoch) setSalaSpeaking(false);
     opts.onend?.();
   };
+  setSalaSpeaking(true);
 
   // Prefer server neural audio (ElevenLabs / edge-tts) when available; fall back
   // to the on-device voice on any failure so narration never silently stops.

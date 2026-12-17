@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-16 - v0.97.112 - Live class follows the profile voice language, shows that country's night plate, and animates Sala's synapses in many directions.
 - 2026-12-16 - v0.97.111 - After the readings are saved, a new page speaks a sentence in that recording. CosyVoice stays running on the GPU pool so the page can reach it.
 - 2026-12-16 - v0.97.110 - The arcade shows only machine vision. Salareen Worlds, professional scenarios, and the rest of the games catalog stay hidden.
 - 2026-12-15 - v0.97.109 - After a person records, they can type an English sentence, pick a language, and hear their recording speak the translation.

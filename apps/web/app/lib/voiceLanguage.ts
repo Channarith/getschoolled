@@ -153,3 +153,25 @@ export function initialLocale(input: {
   return browserLocale && supported.includes(browserLocale) ? browserLocale : fallback;
 }
 
+/**
+ * Class UI and narration language.
+ * An explicit saved voice wins. Otherwise the account profile language wins
+ * over a stored locale from another language (a stale browser pick) and keeps
+ * a same-language accent such as en-GB when the profile only stored "en".
+ * "" means the caller should keep whatever it already resolved.
+ */
+export function chooseProfileLocale(input: {
+  edgeLocale: string;
+  accountLanguage: string;
+  storedLocale: string;
+  supported: readonly string[];
+}): string {
+  const edge = uiLocaleForVoiceLocale(input.edgeLocale, input.supported);
+  if (edge) return edge;
+  const account = uiLocaleForVoiceLocale(input.accountLanguage, input.supported);
+  if (!account) return "";
+  const stored = input.storedLocale || "";
+  if (stored && input.supported.includes(stored) && sameFamily(stored, account) && !account.includes("-")) return stored;
+  return account;
+}
+

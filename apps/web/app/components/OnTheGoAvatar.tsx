@@ -1,5 +1,7 @@
 "use client";
 
+import SalaSynapseBrain from "./SalaSynapseBrain";
+
 export type AvatarState = "listening" | "idle" | "muted" | "blocked" | "unsupported" | "signin" | "ended";
 
 type Props = {
@@ -62,10 +64,12 @@ export default function OnTheGoAvatar({ state, label, ariaLabel, onActivate, sig
       border: `3px solid ${RING[state]}`,
       boxShadow: listening ? "0 0 0 6px rgba(212,175,55,.28), 0 8px 24px rgba(0,0,0,.4)" : "0 8px 24px rgba(0,0,0,.4)",
       animation: listening ? "otg-ring-pulse 1.8s ease-in-out infinite" : undefined,
+      zIndex: 1,
     },
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+    <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 10 }}>
+      <SalaSynapseBrain className="sala-synapse-brain--peek" />
       <style>{`@keyframes otg-ring-pulse { 0%,100% { box-shadow: 0 0 0 4px rgba(212,175,55,.35), 0 8px 24px rgba(0,0,0,.4); } 50% { box-shadow: 0 0 0 12px rgba(212,175,55,.08), 0 8px 24px rgba(0,0,0,.4); } }
 @media (prefers-reduced-motion: reduce) { [data-sala-avatar]:not(.sala-dancing-calm) { animation: none !important; } }`}</style>
       {state === "signin" && signInHref ? (

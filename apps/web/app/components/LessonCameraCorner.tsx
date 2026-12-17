@@ -203,9 +203,9 @@ export default function LessonCameraCorner({
         maxWidth: "34vw",
         borderRadius: 12,
         overflow: "hidden",
-        background: "rgba(8, 12, 24, 0.78)",
-        border: "1px solid rgba(255,255,255,0.28)",
-        boxShadow: "0 8px 22px rgba(0,0,0,0.35)",
+        background: "rgba(10, 22, 40, 0.78)",
+        border: "1px solid rgba(212,175,55,0.85)",
+        boxShadow: "0 0 0 1px rgba(103,232,249,0.18), 0 8px 22px rgba(0,0,0,0.35)",
       }}
     >
       {note ? (

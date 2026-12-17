@@ -65,6 +65,8 @@ import {
 } from "../lib/assessmentFlow";
 import SignInToUse from "./SignInToUse";
 import AiPresenter from "./AiPresenter";
+import ClassVenue from "./ClassVenue";
+import { venueThemeForCourse } from "../lib/venueArt";
 import CourseStoryboardPlayer from "./CourseStoryboardPlayer";
 import ModalityMixScore, { modalityLabel } from "./ModalityMixScore";
 import AssessmentCheckpointPanel from "./AssessmentCheckpointPanel";
@@ -1368,7 +1370,8 @@ export default function ClassRoom({
   }
 
   return (
-    <main className="container">
+    <main className="container sala-class-stage">
+      <ClassVenue locale={locale} theme={venueThemeForCourse(view?.lesson.lesson_id || lessonId)} />
       {backHref && (
         <div className="row" style={{ marginBottom: 4 }}>
           <Link href={backHref} className="muted" style={{ fontSize: 14 }}>{back}</Link>
@@ -1643,6 +1646,8 @@ export default function ClassRoom({
                 name="Salareen AI Instructor"
                 persona={disclosure?.line?.match(/persona:?\s*([a-z]+)/i)?.[1]}
                 caption={captionsOn ? (spokenText || `${storyboardI18n?.title || slide.title}. ${storyboardI18n?.narration || storyboardI18n?.body || slide.narration || slide.body}`) : ""}
+                speech={spokenText || `${storyboardI18n?.title || slide.title}. ${storyboardI18n?.narration || storyboardI18n?.body || slide.narration || slide.body}`}
+                language={locale}
                 muted={!speakAnswers}
                 onToggleMute={() => {
                   const next = !speakAnswers;
