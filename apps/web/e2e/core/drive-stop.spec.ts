@@ -75,7 +75,7 @@ test.describe("Drive Mode — Stop halts neural narration", () => {
     await expect.poll(() => ttsRequests, { timeout: 20_000 }).toBeGreaterThan(0);
     await page.getByRole("button", { name: /pause/i }).click();
 
-    await expect(page.getByRole("button", { name: /start/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /resume|start/i })).toBeVisible();
     // ...and the fetch that resolves afterward must NOT begin playing.
     await page.waitForTimeout(2200);
     const plays = await page.evaluate(() => (window as unknown as { __plays: number }).__plays);

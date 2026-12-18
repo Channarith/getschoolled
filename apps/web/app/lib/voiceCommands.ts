@@ -244,3 +244,11 @@ export function parsePlaybackCommand(text: string): PlaybackCommand | null {
   if (/^(repite|repetir|repite eso|repitelo|otra vez|de nuevo|dilo otra vez)$/.test(body)) return { kind: "repeat" };
   return null;
 }
+
+/** A playback command, with an optional "Sala" in front. Questions stay null. */
+export function heardPlaybackCommand(text: string): PlaybackCommand | null {
+  const raw = (text || "").trim();
+  if (!raw) return null;
+  const stripped = hasWakeWord(raw) ? stripWakeWords(raw) : raw;
+  return parsePlaybackCommand(stripped) || parsePlaybackCommand(raw);
+}
