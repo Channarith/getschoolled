@@ -877,6 +877,49 @@ body:has(.otg-avatar-host:fullscreen) .site-footer {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+.otg-drive-live .otg-bar {
+  z-index: 1500;
+}
+.otg-drive-live .otg-drive-stage {
+  cursor: pointer;
+}
+.otg-live-transport {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(520px, calc(100% - 32px));
+  pointer-events: none;
+}
+.otg-live-pause {
+  pointer-events: auto;
+  min-height: 56px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 999px;
+  background: #d4af37;
+  color: #0b1020;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+.otg-live-ear {
+  margin: 0;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(11, 16, 32, 0.72);
+  color: #f4fbff;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: center;
+}
 
 /* Single-column page shell — mobile-first, compact on all viewports. */
 .page-one {

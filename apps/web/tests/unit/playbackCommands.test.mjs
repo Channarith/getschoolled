@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePlaybackCommand, clampPlaybackRate } from "../../app/lib/voiceCommands.ts";
+import { parsePlaybackCommand, clampPlaybackRate, heardPlaybackCommand } from "../../app/lib/voiceCommands.ts";
 
 const kind = (s) => parsePlaybackCommand(s)?.kind ?? null;
 
@@ -24,6 +24,13 @@ test("speed values are read and clamped to 0.75-2x", () => {
   assert.deepEqual(parsePlaybackCommand("set speed to 2"), { kind: "speed", rate: 2 });
   assert.deepEqual(parsePlaybackCommand("0.5x"), { kind: "speed", rate: 0.75 });
   assert.equal(clampPlaybackRate(1.234), 1.23);
+});
+
+test("a wake word in front of a command still controls playback", () => {
+  assert.equal(heardPlaybackCommand("Sala, pause")?.kind, "pause");
+  assert.equal(heardPlaybackCommand("hey Sala, next")?.kind, "next");
+  assert.equal(heardPlaybackCommand("Sala resume the lesson")?.kind, "resume");
+  assert.equal(heardPlaybackCommand("Sala, what is torque?"), null);
 });
 
 test("questions and long sentences are not commands", () => {

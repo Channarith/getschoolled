@@ -33,7 +33,7 @@ import { getVoicePrefs } from "../lib/voicePrefs";
 import { applyVoicePrefsToTts, accentFromPrefs, loadVoiceCatalog } from "../lib/narrationTts";
 import { cancelSpeech, configureServerTts, ensureVoices, localeToBcp47, setServerInstructor, speakNaturally } from "../lib/tts";
 import { venueArt } from "../lib/venueArt";
-import { clampPlaybackRate, hasWakeWord, isLikelyEcho, isQuestion, normalizeVoicePauseSubmitMs, parsePlaybackCommand, stripWakeWords } from "../lib/voiceCommands";
+import { clampPlaybackRate, hasWakeWord, heardPlaybackCommand, isLikelyEcho, isQuestion, normalizeVoicePauseSubmitMs, parsePlaybackCommand, stripWakeWords } from "../lib/voiceCommands";
 import {
   WAKE_CUE_WAIT_MS,
   WAKE_QUESTION_WAIT_MS,
@@ -44,6 +44,7 @@ import {
   type DriveEarEvent,
 } from "../lib/driveWake";
 import { startDriveVoice, type DriveVoiceSession } from "../lib/driveVoiceAgent";
+import { getLiveVoiceEngine } from "../lib/liveVoiceEngine";
 import { askLesson } from "../lib/voiceAsk";
 import { flexPrompt, flexSlowsDown, findTopicIndex, loadPace, PACE_STEP, routeUtterance, savePace } from "../lib/voiceControl";
 import {
@@ -601,11 +602,21 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       setCourse(c); setSeg(startAt);
       if (!experience.showTimer) setTeaching(true);
       awayPausedRef.current = false;
-      // The voice agent speaks the class and hears questions. Connect it
-      // before the first segment so playback does not fall back to a wake phrase.
-      if (experience.salaAgent && autoListenRef.current && micReadyRef.current) {
-        const voiced = await beginDriveVoice(c);
-        if (!voiced) setAssistantStatus(t("drive.voiceAgentOff"));
+      // Salane is the class voice. The browser ear hears commands while that
+      // audio plays. An xAI session is only opened when that engine is selected.
+      if (experience.salaAgent && autoListenRef.current) {
+        if (!micReadyRef.current) {
+          const access = await ensureMicAccess();
+          if (access !== "ok") setMicDenied(true);
+        }
+        if (micReadyRef.current) {
+          let voiced = false;
+          if (getLiveVoiceEngine() === "xai") voiced = await beginDriveVoice(c);
+          if (!voiced) {
+            setAssistantStatus(t("drive.listening.on"));
+            void startAmbientListening();
+          }
+        }
       }
       playSeg(c, startAt);
     } catch (e) { setError(String(e)); }
@@ -839,7 +850,16 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
 
   // "Sala" stops the lesson at this segment, speaks one random acknowledgement,
   // then takes the question and continues from the same segment.
+  // "Sala, pause" and a bare "pause" control playback immediately.
   function applyEar(event: DriveEarEvent) {
+    if (event.type === "heard") {
+      const raw = (event.text || "").trim();
+      const body = hasWakeWord(raw) ? stripWakeWords(raw) : raw;
+      if (raw && heardPlaybackCommand(raw) && !isLikelyEcho(raw, event.narration || "")) {
+        handleAssistantQuestion(body || raw);
+        return;
+      }
+    }
     const prev = earRef.current;
     const next = stepDriveEar(prev, event, () => {
       const line = pickWakeAcknowledgement(profileSpokenLocale(), Math.random, lastAckRef.current);
@@ -921,12 +941,28 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
       if (!text) return;
       // While waiting for the question, any partial means they are still talking.
       if (earRef.current.phase === "question") armQuestionWaitRef.current();
-      // Interim "Sala" cancels the lesson immediately. Other partials wait for a final.
-      if (!final && !hasWakeWord(text)) return;
+      // Interim "pause" / "Sala" act immediately. A half-heard question waits.
+      if (!final && !hasWakeWord(text) && !heardPlaybackCommand(text)) return;
       handleAmbientRef.current(text);
     };
     rec.onerror = (event: any) => {
       const err = event?.error || "";
+      // Neural lesson audio does not own the recognizer. If the browser aborts
+      // it anyway, bring the ear back so "pause" is not lost for the rest of the clip.
+      if (err === "aborted") {
+        if (window.speechSynthesis?.speaking) return;
+        window.setTimeout(() => {
+          if (
+            autoListenRef.current
+            && !oneShotActiveRef.current
+            && !driveVoiceRef.current
+            && !ambientRef.current?.__running
+          ) {
+            void startAmbientListening();
+          }
+        }, 250);
+        return;
+      }
       if (err === "audio-capture") {
         localEarRef.current = false;
         driveVoiceRef.current?.setLessonAudible(false);
@@ -1348,9 +1384,17 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
   }
 
   function onStageDoubleClick(event: React.MouseEvent) {
+    if (teachingRef.current) return;
     if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
     if (canFullscreen) toggleFullscreen();
     else setFill((v) => !v);
+  }
+
+  function onLiveStageClick(event: React.MouseEvent) {
+    if (!teachingRef.current || !courseRef.current) return;
+    if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+    if (playingRef.current) pause();
+    else resume();
   }
 
   const HELP_KEY = "salareen.onTheGo.voiceTutorial.v1";
@@ -1538,10 +1582,12 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
           ref={avatarRef}
           className={`otg-avatar-host${avatarFull ? " is-full" : ""}`}
           data-testid="on-the-go-avatar-stage"
+          onClick={liveDrive ? onLiveStageClick : undefined}
         >
           <DriveStage
             language={course?.body_locale || trainingLang || locale}
             venue={venueArt(voiceLocale || trainingLang || course?.body_locale || locale)}
+            speaking={playing}
           />
           <button
             type="button"
@@ -1599,11 +1645,36 @@ function OnTheGoInner({ mode, voiceSlot }: { mode: OnTheGoMode; voiceSlot?: Reac
               </button>
             </div>
           )}
+          {liveDrive && (
+            <div className="otg-live-transport">
+              <button
+                type="button"
+                className="otg-live-pause"
+                data-testid="on-the-go-pause"
+                aria-label={playing ? t("drive.pause") : t("drive.resume")}
+                onClick={() => { if (playing) pause(); else resume(); }}
+              >
+                {playing ? t("drive.pause") : t("drive.resume")}
+              </button>
+              <p className="otg-live-ear">
+                {!playing
+                  ? t("drive.pausedAnswer")
+                  : voiceLive
+                    ? t("drive.voiceAgentOn")
+                    : micDenied
+                      ? t("drive.micBlocked")
+                      : autoListen
+                        ? t("drive.listening.on")
+                        : t("drive.voiceAgentOff")}
+              </p>
+            </div>
+          )}
         </div>
       ) : liveDrive ? (
         <DriveStage
           language={course?.body_locale || trainingLang || locale}
           venue={venueArt(voiceLocale || trainingLang || course?.body_locale || locale)}
+          speaking={playing}
         />
       ) : (
       <>
@@ -1821,7 +1892,7 @@ function clockFromMinutes(fraction: number, durationMin: number): string {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function DriveStage({ language, venue }: { language: string; venue: string | null }) {
+function DriveStage({ language, venue, speaking }: { language: string; venue: string | null; speaking?: boolean }) {
   return (
     <div className="otg-drive-stage" data-testid="on-the-go-drive-stage">
       {venue ? (
@@ -1829,9 +1900,9 @@ function DriveStage({ language, venue }: { language: string; venue: string | nul
         <img className="otg-drive-venue" src={venue} alt="" />
       ) : null}
       <div className="otg-drive-veil" aria-hidden />
-      <div className="otg-hero otg-hero-live">
-        <SalaSynapseBrain />
-        <SalaTalkingMascot className="otg-hero-sala" language={language} alt="" />
+      <div className="otg-hero otg-hero-live" data-speaking={speaking ? "1" : "0"}>
+        <SalaSynapseBrain speaking={speaking} />
+        <SalaTalkingMascot className="otg-hero-sala" speaking={speaking} language={language} alt="" />
       </div>
     </div>
   );
