@@ -49,7 +49,9 @@ const SECURITY_HEADERS = [
   { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
   { key: "Content-Security-Policy-Report-Only", value: CSP_REPORT_ONLY },
   // The games need this page's own camera and microphone and nothing else.
-  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(), usb=(), serial=(), bluetooth=(), interest-cohort=()" },
+  // interest-cohort was the old FLoC opt-out. Chrome no longer recognizes it and
+  // logs "Unrecognized feature: 'interest-cohort'" on every page, including /login.
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(), usb=(), serial=(), bluetooth=()" },
 ];
 
 const nextConfig = {

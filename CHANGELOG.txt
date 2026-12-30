@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2026-12-30 - v0.97.117 - Chrome no longer reports an unrecognized interest-cohort permission on login.
 - 2026-12-30 - v0.97.116 - Driver's Ed opens the lesson immediately. The intro video no longer holds the class.
 - 2026-12-18 - v0.97.115 - Drive play can be paused and resumed from the same segment, and spoken playback commands are heard during the lesson.
 - 2026-12-17 - v0.97.114 - Sala's sparks scale with the brain so the lights stay visible while they travel the photo's ridges and start on a new node.
