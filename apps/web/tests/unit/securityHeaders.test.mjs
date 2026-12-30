@@ -17,4 +17,5 @@ test("the enforced policy keeps framing locked and the report-only policy is wid
 test("camera and microphone stay available to this page only", async () => {
   const pp = (await headers())["Permissions-Policy"];
   assert.ok(pp.includes("camera=(self)") && pp.includes("microphone=(self)") && pp.includes("geolocation=()"));
+  assert.equal(pp.includes("interest-cohort"), false);
 });
