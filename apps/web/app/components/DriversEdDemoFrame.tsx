@@ -37,7 +37,7 @@ export function DriversEdDemoFrame() {
     <CourseStudioFrame
       fill
       title="Driver's Education 4-minute demo"
-      src={courseStudioFrameSrc({ access: "sample", course: "drivers-ed", demo: true, intro: true })}
+      src={courseStudioFrameSrc({ access: "sample", course: "drivers-ed", demo: true })}
     />
   );
 }

@@ -31,9 +31,19 @@ async function gum(page) {
 }
 
 async function walkTutorial(page) {
-  const go = frameOf(page).locator(".sala-tutorial .go");
-  await go.waitFor({ state: "visible", timeout: 30000 });
+  const root = frameOf(page).locator(".sala-tutorial");
+  await root.waitFor({ state: "visible", timeout: 30000 });
   for (let i = 0; i < 8; i += 1) {
+    const ring = root.locator(".ring");
+    if (await ring.count()) {
+      const clicks = Number(await ring.getAttribute("data-clicks") || "1");
+      if (clicks >= 2) await ring.dblclick();
+      else await ring.click();
+      await page.waitForTimeout(750);
+      continue;
+    }
+    const go = root.locator(".go");
+    if (!(await go.count())) break;
     const label = (await go.innerText()).trim();
     await go.click();
     if (/start the lesson|done/i.test(label)) break;
@@ -68,23 +78,11 @@ for (const [name, opts] of MATRIX) {
 
     await card.getByRole("button", { name: /turn on camera/i }).click();
     await card.waitFor({ state: "detached", timeout: 5000 });
-    await page.waitForFunction(() => document.querySelector('[data-testid="drivers-ed-intro"]')?.getAttribute("data-phase") !== "hold", null, { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(1500);
     assert.ok((await gum(page)) >= 1, `${name}: camera requested after consent`);
+    assert.equal(await page.getByTestId("drivers-ed-intro").count(), 0, `${name}: lesson opens with no intro video`);
 
-    // While the opening scene runs (or has just ended on a browser without the video codec): widget + Sala on top, no Skip.
-    const intro = page.getByTestId("drivers-ed-intro");
-    const inIntro = (await intro.count()) > 0;
-    if (inIntro) {
-      assert.equal(await page.getByTestId("drivers-ed-intro-skip").count(), 0, `${name}: still no Skip/Next`);
-      const mascot = frameOf(page).getByTestId("sala-mascot");
-      await mascot.waitFor({ state: "visible", timeout: 5000 });
-      const widget = frameOf(page).locator("#course-widget");
-      assert.ok(await widget.isVisible(), `${name}: widget visible during the opening scene`);
-      await page.screenshot({ path: `${SHOTS}/flow-${name}-2-video.png` });
-    }
-
-    // The lesson starts by itself (video end, error, or the 15 s cap): wait for hold to release.
+    // The lesson is on screen as soon as the demo frame loads. There is no intro hold.
     await frameOf(page).locator("html:not(.sala-intro-hold)").waitFor({ state: "attached", timeout: 30000 });
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `${SHOTS}/flow-${name}-3-lesson.png` });
