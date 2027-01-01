@@ -36,11 +36,9 @@ LEXICON: List[SlangEntry] = [
     SlangEntry("piece of cake", "very easy", "en", "us", "idiom"),
     SlangEntry("ace the test", "do extremely well on the test", "en", "us", "idiom"),
     SlangEntry("no cap", "no lie / for real", "en", "us", "slang"),
-    SlangEntry("lit", "exciting or excellent", "en", "us", "slang"),
     SlangEntry("my bad", "my mistake / I apologize", "en", "us", "slang"),
     SlangEntry("ghosted", "suddenly stopped responding", "en", "us", "slang"),
     SlangEntry("hella", "very / a lot (Northern California)", "en", "us", "slang"),
-    SlangEntry("for sure", "definitely / agreed", "en", "us", "slang"),
     SlangEntry("y'all", "you all", "en", "us", "slang"),
     SlangEntry("fixin' to", "about to / preparing to", "en", "us", "slang"),
     # English (UK)
@@ -54,7 +52,7 @@ LEXICON: List[SlangEntry] = [
     SlangEntry("echarle ganas", "to put in effort / try hard", "es", "mx", "idiom"),
     # French
     SlangEntry("avoir le cafard", "to feel down / have the blues", "fr", "fr", "idiom"),
-    SlangEntry("c'est du gateau", "it's a piece of cake / very easy", "fr", "fr", "idiom"),
+    SlangEntry("c'est du gâteau", "it's a piece of cake / very easy", "fr", "fr", "idiom"),
     # Khmer (romanized, common in learning contexts)
     SlangEntry("sok sabay", "doing well / fine", "km", "kh", "idiom"),
 ]

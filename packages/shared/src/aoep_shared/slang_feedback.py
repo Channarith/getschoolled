@@ -1,9 +1,11 @@
 """Feedback learning for slang/idioms — corrections reinforce the lexicon.
 
 Learners (or lab operators) can confirm, correct, or reject a phrase meaning.
-Accepted corrections are persisted under ``AOEP_FEEDBACK_DIR`` (default
-``~/.cache/aoep/slang_feedback``) and folded into :func:`aoep_shared.slang.default_lexicon`
-so regurgitation drills and Tutor normalization mature over time.
+Events are persisted under ``AOEP_FEEDBACK_DIR`` (default
+``~/.cache/aoep/slang_feedback``). A phrase is folded into
+:func:`aoep_shared.slang.default_lexicon` only after two confirm or correct
+events agree on the same meaning, so regurgitation drills and Tutor
+normalization mature over time.
 
 Offline, dependency-free, and safe: corrupt files are ignored.
 """
@@ -55,6 +57,16 @@ class FeedbackEvent:
             kind=self.kind or "idiom",
             register="learned",
         )
+
+
+def _phrase_key(event: FeedbackEvent) -> tuple:
+    """Phrase slot: language, region, and the casefolded phrase text."""
+    return (event.language, event.region, event.phrase.strip().casefold())
+
+
+def _meaning_key(text: str) -> str:
+    """Agreement key: strip ends, then casefold. Internal spaces stay."""
+    return text.strip().casefold()
 
 
 class FeedbackStore:
@@ -113,8 +125,9 @@ class FeedbackStore:
         dialect: str = "",
         note: str = "",
         weight: float = 1.0,
+        ts: Optional[float] = None,
     ) -> FeedbackEvent:
-        ev = FeedbackEvent(
+        fields: Dict[str, Any] = dict(
             phrase=phrase.strip(),
             meaning=meaning.strip(),
             language=language or "en",
@@ -125,6 +138,9 @@ class FeedbackStore:
             note=note or "",
             weight=max(0.1, float(weight or 1.0)),
         )
+        if ts is not None:
+            fields["ts"] = float(ts)
+        ev = FeedbackEvent(**fields)
         if not ev.phrase or not ev.meaning:
             raise ValueError("phrase and meaning are required")
         if ev.action not in {"confirm", "correct", "reject"}:
@@ -142,21 +158,56 @@ class FeedbackStore:
         return ev
 
     def learned_entries(self) -> List[SlangEntry]:
-        """Aggregate non-rejected feedback into slang entries (latest meaning wins)."""
-        rejected = {
-            (e.language, e.region, e.phrase.lower())
-            for e in self._events
-            if e.action == "reject"
-        }
-        latest: Dict[tuple, FeedbackEvent] = {}
-        for e in self._events:
-            if e.action == "reject":
+        """Phrases that two confirm or correct events agree on.
+
+        Meanings match after strip and casefold. A reject cancels earlier
+        events for that phrase (same language, region, and phrase). A confirm
+        or correct counts only when its timestamp is strictly newer than the
+        latest reject, and two of those agreements are still required. One
+        reject does not block a later correction forever. If two meanings each
+        have two agreements, the meaning with the newer latest timestamp wins.
+        """
+        grouped: Dict[tuple, List[tuple]] = {}
+        order: List[tuple] = []
+        for index, event in enumerate(self._events):
+            if not event.phrase.strip() or not event.meaning.strip():
                 continue
-            key = (e.language, e.region, e.phrase.lower())
-            if key in rejected:
-                continue
-            latest[key] = e
-        return [e.to_entry() for e in latest.values()]
+            key = _phrase_key(event)
+            if key not in grouped:
+                order.append(key)
+                grouped[key] = []
+            grouped[key].append((index, event))
+
+        chosen: List[FeedbackEvent] = []
+        for key in order:
+            rows = grouped[key]
+            reject_stamps = [event.ts for _, event in rows if event.action == "reject"]
+            cutoff = max(reject_stamps) if reject_stamps else None
+            by_meaning: Dict[str, List[tuple]] = {}
+            for index, event in rows:
+                if event.action not in {"confirm", "correct"}:
+                    continue
+                # Equal to the reject is not newer, so it does not count.
+                if cutoff is not None and event.ts <= cutoff:
+                    continue
+                meaning = _meaning_key(event.meaning)
+                if not meaning:
+                    continue
+                by_meaning.setdefault(meaning, []).append((index, event))
+
+            best_event: Optional[FeedbackEvent] = None
+            best_rank: Optional[tuple] = None
+            for bucket in by_meaning.values():
+                if len(bucket) < 2:
+                    continue
+                index, event = max(bucket, key=lambda row: (row[1].ts, row[0]))
+                rank = (event.ts, index)
+                if best_rank is None or rank > best_rank:
+                    best_rank = rank
+                    best_event = event
+            if best_event is not None:
+                chosen.append(best_event)
+        return [event.to_entry() for event in chosen]
 
     def stats(self) -> dict[str, Any]:
         by_action: Dict[str, int] = {}

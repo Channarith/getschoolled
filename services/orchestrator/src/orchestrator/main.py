@@ -942,6 +942,7 @@ def groundedness_check(req: GroundingRequest) -> dict:
         "groundedness": report.groundedness,
         "hallucination_risk": report.hallucination_risk,
         "grounded": report.grounded,
+        "checked": report.checked,
         "unsupported": report.unsupported,
     }
 

@@ -1094,6 +1094,87 @@ def list_courses(*, category: Optional[str] = None, q: Optional[str] = None,
 _TRANSLATED_COURSES: Dict[tuple, AudioCourse] = {}
 
 
+def _load_translation_gate():
+    """Segment checker (langid off, so langdetect is never called) and glossary."""
+    from .translation_validate import _seg_findings
+    from .translation_v2 import Glossary
+
+    return _seg_findings, Glossary.load()
+
+
+def _segment_rejected(
+    lang: str, heading: str, text: str, source: AudioSegment, glossary, seg_findings,
+) -> bool:
+    """True when this translated segment must not be spoken.
+
+    Any finding from the shared validator counts, including length outliers.
+    Glossary avoids count even when the entry is still unreviewed, so a known
+    wrong sense such as Khmer ភាគហ៊ុន for "fraction" is rejected.
+    """
+    if seg_findings(
+        lang,
+        heading,
+        text,
+        {"heading": source.heading, "text": source.text},
+        langid=False,
+    ):
+        return True
+    return bool(glossary.avoid_hits(f"{heading} {text}", lang))
+
+
+def _segments_from_translation_rows(rows: list) -> List[AudioSegment]:
+    segments: List[AudioSegment] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            segments.append(AudioSegment(heading="", text=""))
+            continue
+        segments.append(
+            AudioSegment(
+                heading=str(row.get("heading") or "").strip(),
+                text=str(row.get("text") or "").strip(),
+                kind=str(row.get("kind") or "narration"),
+            )
+        )
+    return segments
+
+
+def _english_replacement(source: AudioSegment, kind: str) -> AudioSegment:
+    """English heading and text at this index. Kind stays with the translation when set."""
+    return AudioSegment(heading=source.heading, text=source.text, kind=kind or source.kind)
+
+
+def _gate_translated_course(
+    course: AudioCourse,
+    tloc: str,
+    segments: List[AudioSegment],
+    *,
+    title: str = "",
+) -> AudioCourse:
+    """Play ``segments`` in ``tloc``, swapping each bad one for the English segment.
+
+    The segment count matches the English course. When every segment is rejected,
+    the original course is returned and ``body_locale`` is not changed to ``tloc``.
+    """
+    seg_findings, glossary = _load_translation_gate()
+    gated: List[AudioSegment] = []
+    kept = False
+    for src, seg in zip(course.segments, segments, strict=True):
+        if _segment_rejected(tloc, seg.heading, seg.text, src, glossary, seg_findings):
+            gated.append(_english_replacement(src, seg.kind))
+        else:
+            kept = True
+            gated.append(seg)
+    if not kept:
+        return course
+    localized = course.model_copy(deep=True)
+    localized.segments = gated
+    localized.body_locale = tloc
+    cleaned = title.strip()
+    if cleaned and not glossary.avoid_hits(cleaned, tloc):
+        localized.title = cleaned
+    return localized
+
+
 def _course_from_library(course: AudioCourse, tloc: str) -> Optional[AudioCourse]:
     """Use the pre-translated library when this class was already batched."""
     from .course_translation_library import load_translation
@@ -1101,25 +1182,17 @@ def _course_from_library(course: AudioCourse, tloc: str) -> Optional[AudioCourse
     record = load_translation(course.id, tloc)
     if not record:
         return None
-    segments: List[AudioSegment] = []
-    for row in record.get("segments") or []:
-        heading = str(row.get("heading") or "").strip()
-        text = str(row.get("text") or "").strip()
-        if heading and text:
-            segments.append(
-                AudioSegment(heading=heading, text=text, kind=str(row.get("kind") or "narration"))
-            )
+    rows = record.get("segments") or []
     # A file made before padding was removed has other topics' text and a
     # different length. Only a same-shape file can be served for this course.
-    if len(segments) != len(course.segments):
+    if len(rows) != len(course.segments):
         return None
-    localized = course.model_copy(deep=True)
-    localized.segments = segments
-    localized.body_locale = tloc
-    title = str(record.get("title") or "").strip()
-    if title:
-        localized.title = title
-    return localized
+    return _gate_translated_course(
+        course,
+        tloc,
+        _segments_from_translation_rows(rows),
+        title=str(record.get("title") or ""),
+    )
 
 
 def _course_from_ondemand(course: AudioCourse, tloc: str) -> Optional[AudioCourse]:
@@ -1130,29 +1203,22 @@ def _course_from_ondemand(course: AudioCourse, tloc: str) -> Optional[AudioCours
     record = get_cached(course.id, tloc, len(course.segments))
     if not record:
         return None
-    localized = course.model_copy(deep=True)
-    localized.segments = [
-        AudioSegment(heading=row["heading"], text=row["text"], kind=row.get("kind", "narration"))
-        for row in record["segments"]
-    ]
-    localized.body_locale = tloc
-    return localized
+    rows = record.get("segments") or []
+    if len(rows) != len(course.segments):
+        return None
+    return _gate_translated_course(course, tloc, _segments_from_translation_rows(rows))
 
 
 def _localized_from_record(course: AudioCourse, tloc: str, record: dict) -> Optional[AudioCourse]:
     rows = record.get("segments") or []
     if len(rows) != len(course.segments):
         return None
-    localized = course.model_copy(deep=True)
-    localized.segments = [
-        AudioSegment(heading=row["heading"], text=row["text"], kind=row.get("kind", "narration"))
-        for row in rows
-    ]
-    localized.body_locale = tloc
-    title = str(record.get("title") or "").strip()
-    if title:
-        localized.title = title
-    return localized
+    return _gate_translated_course(
+        course,
+        tloc,
+        _segments_from_translation_rows(rows),
+        title=str(record.get("title") or ""),
+    )
 
 
 def _course_from_live(course: AudioCourse, tloc: str) -> Optional[AudioCourse]:
@@ -1201,6 +1267,10 @@ def _maybe_translate(course: AudioCourse, tloc: str) -> AudioCourse:
     unchanged with its honest ``body_locale`` so the client narrates with a
     voice that matches the text. Language "listen & repeat" courses are never
     translated - their content is intentionally in the target language already.
+
+    Each translated segment is gated before it is cached. A segment that fails
+    is replaced by the English segment at that index. When every segment falls
+    back, the English course is returned and ``body_locale`` stays English.
     """
     if tloc == "en" or course.body_locale == tloc or course.id.startswith("lang-"):
         return course
@@ -1214,24 +1284,34 @@ def _maybe_translate(course: AudioCourse, tloc: str) -> AudioCourse:
         or _course_from_live(course, tloc)
     )
     if stored is not None:
+        # Library, on-demand, and live records are already gated.
         _TRANSLATED_COURSES[key] = stored
         return stored
     # Not translated yet: this learner hears English now; a background job (when
     # enabled) translates the whole course so the next request gets it.
     _request_ondemand(course, tloc)
     source = course.body_locale or "en"
+    seg_findings = None
+    glossary = None
     new_segments: List[AudioSegment] = []
-    translated_any = False
+    kept = False
     for seg in course.segments:
-        text = translate_body(seg.text, tloc, source=source)
-        if text:
-            new_segments.append(AudioSegment(heading=seg.heading, text=text, kind=seg.kind))
-            translated_any = True
-        else:
-            new_segments.append(seg)
-    if not translated_any:
-        # No translator (offline) -> keep the English body + body_locale so the
-        # client speaks English text with an English voice (coherent fallback).
+        translated = (translate_body(seg.text, tloc, source=source) or "").strip()
+        if translated:
+            if seg_findings is None:
+                seg_findings, glossary = _load_translation_gate()
+            if not _segment_rejected(
+                tloc, seg.heading, translated, seg, glossary, seg_findings
+            ):
+                new_segments.append(
+                    AudioSegment(heading=seg.heading, text=translated, kind=seg.kind)
+                )
+                kept = True
+                continue
+        new_segments.append(_english_replacement(seg, seg.kind))
+    if not kept:
+        # Nothing survived the gate. Keep the English body and do not cache a
+        # target locale we did not actually speak.
         return course
     localized = course.model_copy(deep=True)
     localized.segments = new_segments

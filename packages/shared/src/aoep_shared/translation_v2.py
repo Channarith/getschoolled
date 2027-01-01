@@ -14,8 +14,9 @@ v2 in short:
     in length-sorted batches, then checked with the same rules the validator uses. A segment
     that fails is retried on a ladder of stricter settings. A segment that still fails is
     never written to the library: it goes to a work file for the opt-in Grok fallback or a person.
-  * ``data/translation_glossary.json`` pins approved words for domain terms. Entries are
-    "unreviewed" until a native speaker confirms them.
+  * ``data/translation_glossary.json`` lists domain terms. A target is substituted only
+    when its status is exactly "reviewed". Unreviewed and missing status stay suggestions.
+    Avoid-words are still rejected even when the target is not reviewed.
 
 The engine is pluggable (``translate(texts, source, target, gen) -> list[str]``) so tests need no GPU.
 """
@@ -163,7 +164,7 @@ _GLOSSARY_PATH = Path(__file__).resolve().parents[4] / "data" / "translation_glo
 
 
 class Glossary:
-    """Approved words for domain terms. Every entry is unreviewed until a native speaker confirms it."""
+    """Domain terms. A target is substituted only when its status is exactly "reviewed"."""
 
     def __init__(self, data: Optional[Dict[str, Any]] = None) -> None:
         data = data or {}
@@ -189,11 +190,18 @@ class Glossary:
         return True
 
     def entries_for(self, text: str, lang: str, category: str = "") -> List[Tuple[re.Pattern, str, str, Dict[str, Any]]]:
-        """[(pattern, target text, term id, target entry)] for terms that occur in ``text`` and have a target in ``lang``."""
+        """[(pattern, target text, term id, target entry)] for reviewed targets that occur in ``text``.
+
+        Status must be exactly ``"reviewed"``. ``"unreviewed"`` and a missing status stay
+        suggestions (see ``review_items``) and are not substituted. Avoid-words are separate:
+        ``avoid_hits`` still flags them when the target is not reviewed.
+        """
         found = []
         for term in self.terms:
             target = (term.get("targets") or {}).get(lang)
-            if not target or not target.get("text"):
+            if not isinstance(target, dict) or not target.get("text"):
+                continue
+            if target.get("status") != "reviewed":
                 continue
             if not self._applies(term, text, category):
                 continue
@@ -204,6 +212,19 @@ class Glossary:
                     plural = bool(target.get("plural")) and form.lower() != forms[0].lower()
                     found.append((pattern, target["plural"] if plural else target["text"], str(term.get("id")), target))
         return found
+
+    def any_unreviewed(self, term_ids: Iterable[str], lang: str) -> bool:
+        """True when an applied term's target for ``lang`` is not exactly reviewed."""
+        wanted = {str(t) for t in term_ids}
+        if not wanted:
+            return False
+        for term in self.terms:
+            if str(term.get("id")) not in wanted:
+                continue
+            target = (term.get("targets") or {}).get(lang) or {}
+            if target.get("status") != "reviewed":
+                return True
+        return False
 
     def avoid_hits(self, text: str, lang: str) -> List[str]:
         hits = []
@@ -614,7 +635,7 @@ def _finalize(
             "generated_at": _now(),
             "glossary_version": glossary.version,
             "glossary_terms_applied": sorted(used_terms),
-            "glossary_unreviewed": bool(used_terms),
+            "glossary_unreviewed": glossary.any_unreviewed(used_terms, lang),
             "backfilled": False,
         },
     }

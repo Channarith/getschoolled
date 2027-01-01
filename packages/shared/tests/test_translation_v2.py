@@ -68,6 +68,20 @@ def glossary():
     return v2.Glossary.load()
 
 
+def reviewed_glossary() -> v2.Glossary:
+    """Copy of the shipped glossary with every target status set to reviewed.
+
+    The file on disk stays unreviewed. Substitution tests use this copy.
+    """
+    src = v2.Glossary.load()
+    terms = json.loads(json.dumps(src.terms))
+    for term in terms:
+        for target in (term.get("targets") or {}).values():
+            if isinstance(target, dict):
+                target["status"] = "reviewed"
+    return v2.Glossary({"version": src.version, "keep": list(src.keep), "terms": terms})
+
+
 def test_source_hash_changes_with_the_english():
     a, b = course(), course("One more sentence about the lesson here.")
     assert a.sha == course().sha
@@ -110,7 +124,8 @@ def test_legacy_file_without_provenance_is_stale_even_with_matching_shape(tmp_pa
     assert not ok and why == "no_provenance"
 
 
-def test_masking_restores_headings_urls_and_glossary(tmp_path, glossary):
+def test_masking_restores_headings_urls_and_glossary(tmp_path):
+    glossary = reviewed_glossary()
     src = course()
     res = v2.translate_course(src, "km", FakeEngine(), glossary=glossary, root=tmp_path)
     assert res.status == "written"
@@ -124,13 +139,38 @@ def test_masking_restores_headings_urls_and_glossary(tmp_path, glossary):
     # glossary: "fractions" in a maths passage became the pinned Khmer word, not the shares sense
     first = rec["segments"][0]["text"]
     assert "ប្រភាគ" in first and "ភាគហ៊ុន" not in first
-    assert "fraction" in rec["provenance"]["glossary_terms_applied"] and rec["provenance"]["glossary_unreviewed"] is True
+    assert "fraction" in rec["provenance"]["glossary_terms_applied"] and rec["provenance"]["glossary_unreviewed"] is False
 
 
-def test_glossary_term_is_skipped_outside_its_sense(glossary):
+def test_glossary_term_is_skipped_outside_its_sense():
+    glossary = reviewed_glossary()
     entries = glossary.entries_for("A fraction of the people left early.", "km", "Business")
     assert entries == []  # no maths context word: the translator decides
-    assert glossary.entries_for("Compare each fraction with its denominator.", "km", "")
+    matched = glossary.entries_for("Compare each fraction with its denominator.", "km", "")
+    assert matched and matched[0][1] == "ប្រភាគ" and matched[0][2] == "fraction"
+
+
+def test_shipped_unreviewed_glossary_does_not_substitute_and_avoid_still_hits(tmp_path):
+    glossary = v2.Glossary.load()
+    sentence = "Compare each fraction with its denominator."
+    assert glossary.entries_for(sentence, "km", "") == []
+    masker = v2.Masker()
+    masked = v2.mask_text(
+        sentence, masker=masker, lang="km", category="", glossary=glossary, heading_map={}, mask_numbers=False,
+    )
+    assert "ប្រភាគ" not in masked and "fraction" in masked and masker.terms == []
+    assert "fraction: ភាគហ៊ុន" in glossary.avoid_hits("the wrong sense is ភាគហ៊ុន", "km")
+    src = course()
+    res = v2.translate_course(src, "km", FakeEngine(), glossary=glossary, root=tmp_path)
+    assert res.status == "written", res.reasons
+    rec = load_translation(src.course_id, "km", tmp_path)
+    assert "ប្រភាគ" not in rec["segments"][0]["text"]
+    assert rec["provenance"]["glossary_terms_applied"] == []
+    # missing status is also a suggestion, still listed as unreviewed, and avoid still fires
+    bare = v2.Glossary({"terms": [{"id": "fraction", "en": ["fraction"], "targets": {"km": {"text": "ប្រភាគ", "avoid": ["ភាគហ៊ុន"]}}}]})
+    assert bare.entries_for(sentence, "km", "") == []
+    assert bare.review_items()[0]["status"] == "unreviewed"
+    assert bare.avoid_hits("ភាគហ៊ុន", "km") == ["fraction: ភាគហ៊ុន"]
 
 
 def test_avoid_form_fails_a_segment(glossary):
