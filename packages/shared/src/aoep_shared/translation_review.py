@@ -5,6 +5,10 @@ so one review covers every course page that repeats that segment. The first
 submission for a unit and language is final (HSETNX), so two employees never do
 the same work. A short claim keeps two people from opening the same unit at once.
 
+When that submission is ``small_fix`` or ``better``, the final heading and text
+are written into every played translation of the English unit. ``correct``
+leaves the machine text in the file, and ``source_wrong`` does not overwrite it.
+
 Storage is a small key-value client: Redis in production (shared by every
 identity replica), :class:`MemoryKV` in tests and local runs.
 """
@@ -17,13 +21,16 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .course_translation_library import TARGET_LANGUAGES, library_dir, safe_course_id
+from .course_translation_library import TARGET_LANGUAGES, library_dir, safe_course_id, save_translation
 
 VERDICTS = ("correct", "small_fix", "source_wrong", "better")
 CLAIM_SECONDS = 600
 _PREFIX = "aoep:tr:v1"
+_FILE_LOCK = threading.Lock()
+_SAVED_FIELDS = ("course_id", "title", "category", "source_language", "language", "source")
 
 
 def _norm(text: str) -> str:
@@ -222,6 +229,111 @@ def reviewable_languages() -> List[str]:
     return sorted(langs)
 
 
+def _content_positions(rows: List[Any]) -> List[int]:
+    """Indexes of segments that have a heading and text.
+
+    ``_course_index`` keeps one key per such English segment, in that same
+    order. Position ``i`` in the key list is position ``i`` here.
+    """
+    return [
+        index
+        for index, row in enumerate(rows)
+        if isinstance(row, dict) and row.get("heading") and row.get("text")
+    ]
+
+
+def _atomic_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
+def _save_played_record(course_id: str, lang: str, record: dict, segments: List[Any]) -> None:
+    """Save a full course, then put back segment fields the saver does not store.
+
+    ``save_translation`` writes heading, text, and kind only, and drops a row
+    with no heading or text. The played file keeps every segment, provenance,
+    and a review marker on the row that changed.
+    """
+    payload: Dict[str, Any] = {
+        "course_id": course_id,
+        "title": str(record.get("title") or ""),
+        "category": str(record.get("category") or ""),
+        "language": lang,
+        "segments": segments,
+    }
+    if record.get("source"):
+        payload["source"] = str(record["source"])
+    provenance = record.get("provenance")
+    if isinstance(provenance, dict) and provenance:
+        payload["provenance"] = provenance
+    path = save_translation(payload, library_dir())
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    merged = dict(record)
+    for field in _SAVED_FIELDS:
+        if field in saved:
+            merged[field] = saved[field]
+    if isinstance(saved.get("provenance"), dict):
+        merged["provenance"] = saved["provenance"]
+    merged["segments"] = segments
+    if merged != saved:
+        _atomic_json(path, merged)
+
+
+def _write_played_reviews(
+    lang: str, key: str, verdict: str, final: Dict[str, str], reviewer: str,
+) -> None:
+    """Write ``final`` into every played translation that uses this English unit.
+
+    A file is played only when it already exists and its segment count equals
+    the English course. The row replaced is the one at the same index among
+    segments that have a heading and text. Missing files are left missing.
+    """
+    courses = _course_index()
+    lengths = _course_lengths()
+    wrote = False
+    with _FILE_LOCK:
+        for course_id in _unit_courses().get(key, ()):
+            info = courses.get(course_id) or {}
+            slots = [i for i, item in enumerate(info.get("keys") or []) if item == key]
+            if not slots:
+                continue
+            record = _library_record(course_id, lang)
+            if not isinstance(record, dict):
+                continue
+            rows = record.get("segments")
+            if not isinstance(rows, list) or len(rows) != lengths.get(course_id):
+                continue
+            content = _content_positions(rows)
+            targets = {content[slot] for slot in slots if slot < len(content)}
+            if not targets:
+                continue
+            updated: List[Any] = []
+            for index, row in enumerate(rows):
+                if index not in targets or not isinstance(row, dict):
+                    updated.append(row)
+                    continue
+                changed = dict(row)
+                changed["heading"] = final["heading"]
+                changed["text"] = final["text"]
+                changed["reviewed"] = True
+                changed["verdict"] = verdict
+                changed["reviewer"] = reviewer
+                if not changed.get("kind"):
+                    changed["kind"] = "narration"
+                updated.append(changed)
+            _save_played_record(course_id, lang, record, updated)
+            wrote = True
+    if wrote:
+        clear = getattr(_machine_for_language, "cache_clear", None)
+        if clear is not None:
+            clear()
+
+
 # ---- The store ------------------------------------------------------------------
 
 class ReviewStore:
@@ -290,7 +402,11 @@ class ReviewStore:
         self, lang: str, key: str, reviewer: str, verdict: str,
         heading: str = "", text: str = "", note: str = "",
     ) -> dict:
-        """Record the review. Raises ValueError on bad input, LookupError if already reviewed."""
+        """Record the review. Raises ValueError on bad input, LookupError if already reviewed.
+
+        ``small_fix`` and ``better`` also update the played translation files.
+        ``correct`` and ``source_wrong`` do not.
+        """
         if verdict not in VERDICTS:
             raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
         machine = self._machine(lang).get(key)
@@ -316,6 +432,8 @@ class ReviewStore:
         if not self.kv.hsetnx(self._hash(lang), key, json.dumps(record, ensure_ascii=False)):
             existing = json.loads(self.kv.hget(self._hash(lang), key) or "{}")
             raise LookupError(existing.get("reviewer", "another reviewer"))
+        if verdict in ("small_fix", "better") and final:
+            _write_played_reviews(lang, key, verdict, final, reviewer)
         return record
 
     def stats(self, lang: str) -> dict:

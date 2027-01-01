@@ -190,6 +190,9 @@ class Answer(BaseModel):
     # context, the risk score, and any unsupported claims that were caught.
     grounded: bool = True
     hallucination_risk: float = 0.0
+    # False when the guard could not score the answer (non-Latin text the
+    # Latin tokenizer cannot read). That is not a detected hallucination.
+    checked: bool = True
     unsupported: List[str] = Field(default_factory=list)
     # Live current-awareness evidence. ``citations`` remains for backward
     # compatibility; these records let clients render linked, dated sources.
@@ -702,6 +705,7 @@ class TeachingSessions:
             understood=norm.glossed,
             grounded=report.grounded,
             hallucination_risk=report.hallucination_risk,
+            checked=report.checked,
             unsupported=report.unsupported,
             visual=visual,
         )
@@ -789,6 +793,7 @@ class TeachingSessions:
                 "understood": norm.glossed,
                 "grounded": report.grounded,
                 "hallucination_risk": report.hallucination_risk,
+                "checked": report.checked,
                 "unsupported": report.unsupported,
                 "corrected": safe_text.strip() != raw.strip(),
                 "visual": visual,
