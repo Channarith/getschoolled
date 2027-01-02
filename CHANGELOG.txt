@@ -2,6 +2,7 @@ CHANGELOG - Agentic Online Education Platform
 Format: newest first. No markdown per project convention.
 
 [unreleased]
+- 2027-01-02 - v0.97.119 - The phone hears pause, resume, skip, and repeat while a Drive lesson plays, and reopening the lesson continues at the saved segment.
 - 2027-01-01 - v0.97.118 - A bad translated segment falls back to the English sentence, a reviewer's correction is written into the course that plays, unreviewed glossary words are not forced in, a learned idiom needs two agreements, and an unscored Khmer answer is not marked as a hallucination.
 - 2026-12-30 - v0.97.117 - Chrome no longer reports an unrecognized interest-cohort permission on login.
 - 2026-12-30 - v0.97.116 - Driver's Ed opens the lesson immediately. The intro video no longer holds the class.
