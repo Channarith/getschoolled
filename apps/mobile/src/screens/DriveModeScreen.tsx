@@ -10,7 +10,7 @@ import GlassPanel from "../components/GlassPanel";
 import PrimaryButton from "../components/PrimaryButton";
 import { useVoicePauseSubmitMs } from "../featureFlags";
 import {
-  bumpStreak, clearProgress, getMyList, getSettings, setSettings,
+  bumpStreak, clearProgress, getContinueMap, getMyList, getSettings, setSettings,
   recordProgress, toggleMyList,
 } from "../storage";
 import { fireCompletionAlert } from "../notifications";
@@ -33,6 +33,10 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  clampPlaybackRate, heardPlaybackCommand, PACE_STEP, parsePlaybackCommand, savedDriveSegment,
+  type PlaybackCommand,
+} from "../playbackCommands";
 import { theme } from "../theme";
 
 const BRAIN = require("../../assets/brain-logic-create.jpg");
@@ -91,6 +95,9 @@ export default function DriveModeScreen({
   const rateRef = useRef(rate);
   rateRef.current = rate;
   const segRef = useRef(0);
+  const courseRef = useRef<AudioCourse | null>(null);
+  courseRef.current = course;
+  const onAmbientRef = useRef<(text: string) => void>(() => {});
   const voiceStyleRef = useRef<NarrationVoiceStyle>("standard");
   // Live mirrors of the chosen accent (BCP-47) / gender / instructor so the
   // on-device voice fallback honors them too — not only the neural server path.
@@ -169,7 +176,11 @@ export default function DriveModeScreen({
       setCourse(null);
       setLoadError("");
       getAudioCourse(courseId, locale, tloc)
-        .then((c) => {
+        .then(async (c) => {
+          const saved = await getContinueMap();
+          const start = savedDriveSegment(saved[c.id]?.segment, c.segments.length);
+          segRef.current = start;
+          setSeg(start);
           agentStartedRef.current = false;
           setCourse(c);
           void prepareHandsFree(c, tloc);
@@ -272,11 +283,12 @@ export default function DriveModeScreen({
   }
 
   function resumeCourse(delayMs = 0) {
-    if (!course) return;
+    const current = courseRef.current;
+    if (!current) return;
     clearResumeTimer();
     const resume = () => {
       setAssistantOpen(false);
-      playFrom(course, segRef.current);
+      playFrom(current, segRef.current);
     };
     if (delayMs > 0) {
       setAssistantStatus(`Resuming in ${Math.round(delayMs / 1000)} seconds. Say or tap Pause to stay paused.`);
@@ -292,9 +304,62 @@ export default function DriveModeScreen({
   }
 
   // ---- Hands-free ambient listening (always on; wake-word gated) ---------- //
+  function applyPlayback(playback: PlaybackCommand) {
+    const current = courseRef.current;
+    if (!current) return;
+    awaitingQuestionRef.current = false;
+    clearResumeTimer();
+    const at = segRef.current;
+    switch (playback.kind) {
+      case "pause":
+        stopSpeech();
+        setPlaying(false);
+        setAssistantAnswer("Paused. Say or tap Resume when you want to continue.");
+        setAssistantStatus("Paused for you.");
+        return;
+      case "resume":
+        setAssistantAnswer("Resuming the lesson.");
+        resumeCourse(1000);
+        return;
+      case "next":
+        setAssistantAnswer("Skipping to the next segment.");
+        playFrom(current, at + 1);
+        return;
+      case "previous":
+        setAssistantAnswer("Going back so you can hear that part again.");
+        playFrom(current, Math.max(0, at - 1));
+        return;
+      case "repeat":
+        setAssistantAnswer("Playing that part again.");
+        playFrom(current, at);
+        return;
+      case "restart":
+        setAssistantAnswer("Starting the lesson from the beginning.");
+        playFrom(current, 0);
+        return;
+      case "faster":
+      case "slower":
+      case "speed": {
+        const next = clampPlaybackRate(
+          playback.kind === "speed" ? playback.rate : rateRef.current + (playback.kind === "faster" ? PACE_STEP : -PACE_STEP),
+        );
+        rateRef.current = next;
+        setRate(next);
+        setAssistantAnswer(`Speed is ${next}x.`);
+        setAssistantStatus(`Speed is ${next}x.`);
+        return;
+      }
+    }
+  }
+
   function handleAmbientResult(text: string) {
     const raw = (text || "").trim();
     if (!raw) return;
+    const command = !isLikelyEcho(raw, currentNarrationRef.current) ? heardPlaybackCommand(raw) : null;
+    if (command) {
+      applyPlayback(command);
+      return;
+    }
     // Already heard the wake word: this utterance is the question.
     if (awaitingQuestionRef.current) {
       awaitingQuestionRef.current = false;
@@ -318,13 +383,14 @@ export default function DriveModeScreen({
     pauseForAssistant("Answering your question.");
     handleAssistantQuestion(raw);
   }
+  onAmbientRef.current = handleAmbientResult;
 
   async function startAmbient(): Promise<boolean> {
     if (!autoListenRef.current) return false;
     const ok = await startAmbientListening({
       locale,
       pauseSubmitMs,
-      onResult: (text) => handleAmbientResult(text),
+      onResult: (text) => onAmbientRef.current(text),
       onError: (code) => {
         setListening(false);
         if (code === "permission_denied") {
@@ -453,32 +519,15 @@ export default function DriveModeScreen({
   }
 
   function handleAssistantQuestion(input: string) {
-    if (!course) return;
+    const current = courseRef.current;
+    if (!current) return;
     const command = input.trim();
     if (!command) return;
     clearResumeTimer();
     setAssistantTranscript(command);
-    const lower = command.toLowerCase();
-    if (/\b(pause|stop|hold)\b/.test(lower)) {
-      stopSpeech();
-      setPlaying(false);
-      setAssistantAnswer("Paused. Say or tap Resume when you want to continue.");
-      setAssistantStatus("Paused for you.");
-      return;
-    }
-    if (/\b(resume|continue|carry on|keep going)\b/.test(lower)) {
-      setAssistantAnswer("Resuming the lesson.");
-      resumeCourse(1000);
-      return;
-    }
-    if (/\b(next|skip ahead)\b/.test(lower)) {
-      setAssistantAnswer("Skipping to the next segment.");
-      playFrom(course, Math.min(seg + 1, course.segments.length - 1));
-      return;
-    }
-    if (/\b(previous|back|repeat)\b/.test(lower)) {
-      setAssistantAnswer("Going back so you can hear that part again.");
-      playFrom(course, Math.max(0, seg - 1));
+    const playback = parsePlaybackCommand(command);
+    if (playback) {
+      applyPlayback(playback);
       return;
     }
     stopSpeech();
@@ -490,11 +539,11 @@ export default function DriveModeScreen({
         resumeCourse(1200);
       },
       fallback: () => {
-        const answer = answerFromCourse(course, seg, command);
+        const answer = answerFromCourse(current, segRef.current, command);
         setAssistantAnswer(answer);
         setAssistantStatus("Answering your question. I will resume automatically unless you pause.");
         speakNatural(`${answer} Would you like to resume? Say resume, or I will continue shortly.`, {
-          locale: course.body_locale || trainingLang,
+          locale: current.body_locale || trainingLang,
           voiceStyle: voiceStyleRef.current,
           onDone: () => resumeCourse(6500),
         });
